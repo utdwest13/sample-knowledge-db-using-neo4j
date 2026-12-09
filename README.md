@@ -104,9 +104,27 @@ docker compose logs -f     # 로그
 
 ```
 ① 벡터 검색   입력 ↔ Description(용어 하나당 벡터 하나, 영·한) → 개념별 최고 점수로 후보 top-k
-② 정의 생성   Neo4j에서 후보의 정의 관계(IS_A, Finding site, Associated morphology, Due to)를 텍스트로
-③ 재순위      cross-encoder가 (입력, 후보 정의) 쌍을 함께 읽고 점수화 → 추천 + 근거
+              기본 모델: SapBERT (UMLS 동의어로 학습한 의학 개체명 연결용 모델)
+② (참고) 재순위  bge-reranker가 (입력, 후보 이름 / 정의)를 점수화 — 비교용으로만 유지
 ```
+
+모델은 용도에 맞게 써야 합니다.
+
+| 모델 | 학습된 용도 (입력 → 출력) | 이 작업에 맞는가 |
+|---|---|---|
+| SapBERT (다국어) | 짧은 의학 개체명(≤25토큰) → [CLS] 벡터, 동의어끼리 가깝게 | ✅ 개체 연결 = 매핑 |
+| bge-m3 | 일반 문장 → 벡터 (검색용) | △ 의학 용어 지식 부족 |
+| bge-reranker-v2-m3 | (질문, 문서) → **관련성** 점수 | ❌ '같은 개념인가'가 아니라 '관련 있는가'를 판단 |
+
+예시 평가 결과 (한국어 입력 20개, Top-1):
+
+| 후보 검색 | 영어 용어만 | 영어 + 한국어 용어 |
+|---|---|---|
+| bge-m3 | 35% | 75% |
+| **SapBERT** | **90%** | **100%** |
+| SapBERT + bge-reranker (정의) | 60% | 90% |
+
+> 예시 데이터와 평가 문항은 직접 작성한 소규모 데이터라 실제 성능을 뜻하지 않습니다.
 
 그래프 모델 (RF2 구조를 따름):
 
@@ -121,9 +139,10 @@ docker compose logs -f     # 로그
 .venv/bin/python scripts/snomed_match.py "신장 결석"
 .venv/bin/python scripts/snomed_match.py --eval snomed/eval.yaml           # 방식별 정확도 비교
 .venv/bin/python scripts/snomed_match.py --eval snomed/eval.yaml --lang en # 영어 용어만 사용
+.venv/bin/python scripts/snomed_match.py --eval snomed/eval.yaml --embedder bge  # bge-m3와 비교
 ```
 
-- 모델(BAAI/bge-m3, BAAI/bge-reranker-v2-m3)은 첫 실행 시 Hugging Face에서 받아 `models/`에 저장하고 로컬에서 실행합니다. 데이터가 외부로 나가지 않습니다. (`models/`는 git 제외, 약 6.4GB)
+- 모델(SapBERT, bge-m3, bge-reranker-v2-m3)은 첫 실행 시 Hugging Face에서 받아 `models/`에 저장하고 로컬에서 실행합니다. 데이터가 외부로 나가지 않습니다. (`models/`는 git 제외, 약 7.4GB)
 - 받은 뒤에는 `HF_HUB_OFFLINE=1`로 인터넷 없이 실행할 수 있습니다.
 - `MODEL_DEVICE` 기본값은 `cpu`입니다. Apple MPS는 단건/배치 인코딩 결과가 달라 색인과 질의 벡터가 어긋납니다.
 - `snomed/sample_concepts.yaml`은 **실제 SNOMED CT가 아닌** 구조 검증용 예시입니다(가짜 ID). 실제 적용은 라이선스를 받은 RF2 파일로 교체합니다.

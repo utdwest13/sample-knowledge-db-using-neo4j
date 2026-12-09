@@ -9,8 +9,8 @@ import sys
 
 import yaml
 
-from snomed_common import (CANDIDATE_TAGS, EMBED_MODEL, RELATION_LABELS, ROOT, VECTOR_INDEX,
-                           descriptions, embed, embedder, get_driver, split_fsn)
+from snomed_common import (CANDIDATE_TAGS, EMBEDDERS, RELATION_LABELS, ROOT, descriptions, embed, get_driver,
+                           split_fsn)
 
 
 def read_concepts(path):
@@ -64,18 +64,20 @@ def main():
     candidates = [c for c in concepts if c["semantic_tag"] in CANDIDATE_TAGS]
     # 용어 하나당 벡터 하나 (동의어를 이어 붙이면 벡터가 흐려짐)
     desc_rows = [{**d, "concept_id": c["id"]} for c in candidates for d in descriptions(c)]
-    print(f"개념 {len(concepts)}개 (매핑 후보 {len(candidates)}개, 용어 {len(desc_rows)}개), "
-          f"임베딩 모델 {EMBED_MODEL} 로딩 중...")
-    for row, vector in zip(desc_rows, embed([r["term"] for r in desc_rows])):
-        row["vector"] = vector
-    dims = embedder().get_sentence_embedding_dimension()
+    print(f"개념 {len(concepts)}개 (매핑 후보 {len(candidates)}개, 용어 {len(desc_rows)}개)")
+    terms = [r["term"] for r in desc_rows]
+    vectors = {}
+    for name, cfg in EMBEDDERS.items():
+        print(f"  임베딩: {cfg['model']}")
+        vectors[name] = embed(terms, name)
 
     with get_driver() as driver, driver.session() as session:
         session.run("CREATE CONSTRAINT snomed_id IF NOT EXISTS FOR (c:SnomedConcept) REQUIRE c.id IS UNIQUE")
         session.run("CREATE CONSTRAINT description_id IF NOT EXISTS FOR (d:Description) REQUIRE d.id IS UNIQUE")
         # 데이터 파일이 정본이므로 매번 새로 적재한다.
         session.run("MATCH (n:SnomedConcept|Description) DETACH DELETE n")
-        session.run("DROP INDEX snomed_embedding IF EXISTS")  # 이전 버전(개념 단위 벡터) 인덱스
+        for old in ["snomed_embedding", "snomed_description_embedding"]:  # 이전 버전 인덱스
+            session.run(f"DROP INDEX {old} IF EXISTS")
         session.run(
             """
             UNWIND $rows AS row
@@ -98,17 +100,24 @@ def main():
             MATCH (c:SnomedConcept {id: row.concept_id})
             CREATE (d:Description {id: row.id, term: row.term, lang: row.lang, type: row.type,
                                    acceptability: row.acceptability})-[:DESCRIBES]->(c)
-            WITH d, row CALL db.create.setNodeVectorProperty(d, 'embedding', row.vector)
             """,
             rows=desc_rows,
         )
-        session.run(
-            f"""
-            CREATE VECTOR INDEX {VECTOR_INDEX} IF NOT EXISTS
-            FOR (d:Description) ON d.embedding
-            OPTIONS {{indexConfig: {{`vector.dimensions`: {dims}, `vector.similarity_function`: 'cosine'}}}}
-            """
-        )
+        for name, cfg in EMBEDDERS.items():
+            session.run(
+                "UNWIND $rows AS row MATCH (d:Description {id: row.id}) "
+                "CALL db.create.setNodeVectorProperty(d, $property, row.vector)",
+                rows=[{"id": r["id"], "vector": v} for r, v in zip(desc_rows, vectors[name])],
+                property=cfg["property"],
+            )
+            session.run(
+                f"""
+                CREATE VECTOR INDEX {cfg['index']} IF NOT EXISTS
+                FOR (d:Description) ON d.{cfg['property']}
+                OPTIONS {{indexConfig: {{`vector.dimensions`: {len(vectors[name][0])},
+                                         `vector.similarity_function`: 'cosine'}}}}
+                """
+            )
         session.run("CALL db.awaitIndexes(300)")
     print("적재 완료")
 

@@ -2,3 +2,6 @@ neo4j==5.28.1
 PyYAML==6.0.2
 torch==2.8.0
 sentence-transformers==5.1.2
+transformers==4.57.6
+sentencepiece==0.2.2
+protobuf==6.33.6

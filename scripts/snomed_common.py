@@ -11,6 +11,8 @@ from neo4j import GraphDatabase
 warnings.filterwarnings("ignore")
 
 ROOT = Path(__file__).resolve().parent.parent
+# 모델 파일을 사용자 공용 캐시(~/.cache/huggingface) 대신 프로젝트의 models/ 에 둔다.
+os.environ.setdefault("HF_HOME", str(ROOT / "models"))
 EMBED_MODEL = os.environ.get("EMBED_MODEL", "BAAI/bge-m3")
 RERANK_MODEL = os.environ.get("RERANK_MODEL", "BAAI/bge-reranker-v2-m3")
 VECTOR_INDEX = "snomed_description_embedding"

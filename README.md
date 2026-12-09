@@ -123,6 +123,7 @@ docker compose logs -f     # 로그
 .venv/bin/python scripts/snomed_match.py --eval snomed/eval.yaml --lang en # 영어 용어만 사용
 ```
 
-- 모델(BAAI/bge-m3, BAAI/bge-reranker-v2-m3)은 첫 실행 시 Hugging Face에서 받아 로컬에서 실행합니다. 데이터가 외부로 나가지 않습니다.
+- 모델(BAAI/bge-m3, BAAI/bge-reranker-v2-m3)은 첫 실행 시 Hugging Face에서 받아 `models/`에 저장하고 로컬에서 실행합니다. 데이터가 외부로 나가지 않습니다. (`models/`는 git 제외, 약 6.4GB)
+- 받은 뒤에는 `HF_HUB_OFFLINE=1`로 인터넷 없이 실행할 수 있습니다.
 - `MODEL_DEVICE` 기본값은 `cpu`입니다. Apple MPS는 단건/배치 인코딩 결과가 달라 색인과 질의 벡터가 어긋납니다.
 - `snomed/sample_concepts.yaml`은 **실제 SNOMED CT가 아닌** 구조 검증용 예시입니다(가짜 ID). 실제 적용은 라이선스를 받은 RF2 파일로 교체합니다.

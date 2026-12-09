@@ -1,0 +1,187 @@
+# SNOMED CT 구조를 흉내 낸 프로토타입용 예시 데이터
+# - 실제 SNOMED CT가 아닙니다. ID는 가짜(S-xxxx)이며, 용어·관계는 구조 검증용으로 단순화했습니다.
+# - 실제 적용 시 라이선스를 받은 RF2 배포 파일(concept / description / relationship)로 교체합니다.
+# - 관계 타입: IS_A, FINDING_SITE, ASSOCIATED_MORPHOLOGY, DUE_TO, LATERALITY
+# - ko: 한국어 용어. SNOMED 국제판에는 없으므로, 실제로는 1회성 번역(LLM 등) + 사람 검토로 만든다고 가정
+#   (평가 입력과 일부러 똑같지 않게 작성했으나 신우신염처럼 표준 용어가 하나뿐인 경우는 겹침)
+
+concepts:
+  # ── 상위 계층 ──────────────────────────────────────────────
+  - { id: S-0001, fsn: Clinical finding (finding), ko: [임상 소견] }
+  - { id: S-0002, fsn: Disease (disorder), relations: { IS_A: [S-0001] }, ko: [질병] }
+  - { id: S-0003, fsn: Pain (finding), relations: { IS_A: [S-0001] }, ko: [통증] }
+  - { id: S-0004, fsn: Colic (finding), synonyms: [Colicky pain], relations: { IS_A: [S-0003] }, ko: [산통] }
+
+  # ── 신체 구조 ──────────────────────────────────────────────
+  - { id: S-0100, fsn: Urinary tract structure (body structure), synonyms: [Urinary system] }
+  - { id: S-0101, fsn: Kidney structure (body structure), synonyms: [Kidney, Renal structure], relations: { IS_A: [S-0100] } }
+  - { id: S-0102, fsn: Left kidney structure (body structure), synonyms: [Left kidney], relations: { IS_A: [S-0101] } }
+  - { id: S-0103, fsn: Ureteric structure (body structure), synonyms: [Ureter], relations: { IS_A: [S-0100] } }
+  - { id: S-0104, fsn: Urinary bladder structure (body structure), synonyms: [Bladder], relations: { IS_A: [S-0100] } }
+  - { id: S-0105, fsn: Renal pelvis structure (body structure), synonyms: [Renal pelvis], relations: { IS_A: [S-0101] } }
+  - { id: S-0110, fsn: Biliary tract structure (body structure), synonyms: [Biliary system] }
+  - { id: S-0111, fsn: Gallbladder structure (body structure), synonyms: [Gallbladder], relations: { IS_A: [S-0110] } }
+  - { id: S-0120, fsn: Retinal structure (body structure), synonyms: [Retina] }
+
+  # ── 형태학적 이상 ──────────────────────────────────────────
+  - { id: S-0200, fsn: Calculus (morphologic abnormality), synonyms: [Stone] }
+  - { id: S-0201, fsn: Cyst (morphologic abnormality) }
+  - { id: S-0202, fsn: Inflammation (morphologic abnormality) }
+  - { id: S-0203, fsn: Hemorrhage (morphologic abnormality), synonyms: [Bleeding] }
+
+  # ── 질환 / 소견 ─────────────────────────────────────────────
+  - id: S-1000
+    ko: [비뇨기계 질환]
+    fsn: Disorder of urinary system (disorder)
+    synonyms: [Urinary tract disease]
+    relations: { IS_A: [S-0002], FINDING_SITE: [S-0100] }
+
+  - id: S-1001
+    ko: [신장 질환, 콩팥병]
+    fsn: Disorder of kidney (disorder)
+    synonyms: [Kidney disease, Renal disease, Nephropathy]
+    relations: { IS_A: [S-1000], FINDING_SITE: [S-0101] }
+
+  - id: S-1010
+    ko: [요로결석, 요석증]
+    fsn: Urinary tract calculus (disorder)
+    synonyms: [Urolithiasis, Urinary stone]
+    relations: { IS_A: [S-1000], FINDING_SITE: [S-0100], ASSOCIATED_MORPHOLOGY: [S-0200] }
+
+  - id: S-1011
+    ko: [신장결석, 신결석]
+    fsn: Calculus of kidney (disorder)
+    synonyms: [Kidney stone, Nephrolithiasis, Renal calculus]
+    relations: { IS_A: [S-1010, S-1001], FINDING_SITE: [S-0101], ASSOCIATED_MORPHOLOGY: [S-0200] }
+
+  - id: S-1012
+    ko: [좌측 신장결석]
+    fsn: Calculus of left kidney (disorder)
+    synonyms: [Left kidney stone]
+    relations: { IS_A: [S-1011], FINDING_SITE: [S-0102], ASSOCIATED_MORPHOLOGY: [S-0200] }
+
+  - id: S-1013
+    ko: [요관결석]
+    fsn: Calculus of ureter (disorder)
+    synonyms: [Ureteric stone, Ureterolithiasis]
+    relations: { IS_A: [S-1010], FINDING_SITE: [S-0103], ASSOCIATED_MORPHOLOGY: [S-0200] }
+
+  - id: S-1014
+    ko: [방광결석]
+    fsn: Calculus of urinary bladder (disorder)
+    synonyms: [Bladder stone, Cystolithiasis]
+    relations: { IS_A: [S-1010], FINDING_SITE: [S-0104], ASSOCIATED_MORPHOLOGY: [S-0200] }
+
+  - id: S-1020
+    ko: [신산통]
+    fsn: Renal colic (finding)
+    synonyms: [Renal colic pain]
+    relations: { IS_A: [S-0004], FINDING_SITE: [S-0101] }
+
+  - id: S-1030
+    ko: [신낭종, 콩팥 낭종]
+    fsn: Cyst of kidney (disorder)
+    synonyms: [Renal cyst, Kidney cyst]
+    relations: { IS_A: [S-1001], FINDING_SITE: [S-0101], ASSOCIATED_MORPHOLOGY: [S-0201] }
+
+  - id: S-1031
+    ko: [다낭신, 다낭성 신장병]
+    fsn: Polycystic kidney disease (disorder)
+    synonyms: [PKD]
+    relations: { IS_A: [S-1001], FINDING_SITE: [S-0101], ASSOCIATED_MORPHOLOGY: [S-0201] }
+
+  - id: S-1040
+    ko: [급성 신손상, 급성 콩팥손상]
+    fsn: Acute kidney injury (disorder)
+    synonyms: [Acute renal failure, AKI]
+    relations: { IS_A: [S-1001], FINDING_SITE: [S-0101] }
+
+  - id: S-1041
+    ko: [만성 신장병, 만성 신부전]
+    fsn: Chronic kidney disease (disorder)
+    synonyms: [CKD, Chronic renal failure]
+    relations: { IS_A: [S-1001], FINDING_SITE: [S-0101] }
+
+  - id: S-1042
+    ko: [만성 신장병 3기]
+    fsn: Chronic kidney disease stage 3 (disorder)
+    synonyms: [CKD stage 3]
+    relations: { IS_A: [S-1041], FINDING_SITE: [S-0101] }
+
+  - id: S-1050
+    ko: [당뇨병]
+    fsn: Diabetes mellitus (disorder)
+    synonyms: [Diabetes, DM]
+    relations: { IS_A: [S-0002] }
+
+  - id: S-1051
+    ko: [고혈압]
+    fsn: Hypertensive disorder (disorder)
+    synonyms: [Hypertension, High blood pressure]
+    relations: { IS_A: [S-0002] }
+
+  - id: S-1052
+    ko: [당뇨병성 신증, 당뇨병성 신장병]
+    fsn: Diabetic renal disease (disorder)
+    synonyms: [Diabetic nephropathy, Diabetic kidney disease]
+    relations: { IS_A: [S-1001], FINDING_SITE: [S-0101], DUE_TO: [S-1050] }
+
+  - id: S-1053
+    ko: [고혈압성 신증]
+    fsn: Hypertensive renal disease (disorder)
+    synonyms: [Hypertensive nephropathy, Hypertensive kidney disease]
+    relations: { IS_A: [S-1001], FINDING_SITE: [S-0101], DUE_TO: [S-1051] }
+
+  - id: S-1054
+    ko: [당뇨병성 망막병증]
+    fsn: Diabetic retinopathy (disorder)
+    synonyms: [Diabetic retinal disease]
+    relations: { IS_A: [S-0002], FINDING_SITE: [S-0120], DUE_TO: [S-1050] }
+
+  - id: S-1060
+    ko: [요로감염증, 비뇨기계 감염]
+    fsn: Urinary tract infectious disease (disorder)
+    synonyms: [Urinary tract infection, UTI]
+    relations: { IS_A: [S-1000], FINDING_SITE: [S-0100], ASSOCIATED_MORPHOLOGY: [S-0202] }
+
+  - id: S-1061
+    ko: [신장 감염, 신우신염]
+    fsn: Pyelonephritis (disorder)
+    synonyms: [Kidney infection, Infection of kidney]
+    relations: { IS_A: [S-1060, S-1001], FINDING_SITE: [S-0105], ASSOCIATED_MORPHOLOGY: [S-0202] }
+
+  - id: S-1062
+    ko: [방광 염증]
+    fsn: Cystitis (disorder)
+    synonyms: [Inflammation of bladder]
+    relations: { IS_A: [S-1000], FINDING_SITE: [S-0104], ASSOCIATED_MORPHOLOGY: [S-0202] }
+
+  - id: S-1070
+    ko: [혈뇨증, 소변 내 혈액]
+    fsn: Hematuria (finding)
+    synonyms: [Blood in urine]
+    relations: { IS_A: [S-0001], FINDING_SITE: [S-0100], ASSOCIATED_MORPHOLOGY: [S-0203] }
+
+  - id: S-1100
+    ko: [담낭 질환]
+    fsn: Disorder of gallbladder (disorder)
+    synonyms: [Gallbladder disease]
+    relations: { IS_A: [S-0002], FINDING_SITE: [S-0111] }
+
+  - id: S-1101
+    ko: [담낭결석, 담석증]
+    fsn: Calculus of gallbladder (disorder)
+    synonyms: [Gallstone, Cholelithiasis]
+    relations: { IS_A: [S-1100], FINDING_SITE: [S-0111], ASSOCIATED_MORPHOLOGY: [S-0200] }
+
+  - id: S-1102
+    ko: [담낭 염증]
+    fsn: Cholecystitis (disorder)
+    synonyms: [Inflammation of gallbladder]
+    relations: { IS_A: [S-1100], FINDING_SITE: [S-0111], ASSOCIATED_MORPHOLOGY: [S-0202] }
+
+  - id: S-1103
+    ko: [담즙성 산통]
+    fsn: Biliary colic (finding)
+    synonyms: [Gallbladder pain]
+    relations: { IS_A: [S-0004], FINDING_SITE: [S-0110] }

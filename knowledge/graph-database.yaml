@@ -1,0 +1,53 @@
+# 지식 파일 형식 예시
+# - knowledge/ 폴더 안의 모든 *.yaml / *.yml 파일을 읽어 Neo4j에 반영합니다.
+# - id는 전체 파일을 통틀어 고유해야 하며, 관계(relations)의 대상은 다른 파일의 개념이어도 됩니다.
+# - 관계 타입: IS_A, PART_OF, REQUIRES, RELATED_TO, USES, EXAMPLE_OF, CONTRASTS_WITH
+
+domain: Graph Database
+
+concepts:
+  - id: graph-database
+    name: 그래프 데이터베이스
+    description: 노드와 관계(엣지)로 데이터를 저장하고, 관계 탐색에 최적화된 데이터베이스.
+    tags: [database, nosql]
+    relations:
+      - { type: CONTRASTS_WITH, to: relational-database, note: "JOIN 대신 관계를 직접 저장" }
+
+  - id: relational-database
+    name: 관계형 데이터베이스
+    description: 테이블·행·열로 데이터를 저장하고 SQL로 질의하는 데이터베이스.
+    tags: [database, sql]
+
+  - id: property-graph
+    name: 속성 그래프 모델
+    description: 노드와 관계 모두에 레이블/타입과 key-value 속성을 붙일 수 있는 그래프 데이터 모델.
+    tags: [data-model]
+    relations:
+      - { type: PART_OF, to: graph-database }
+
+  - id: neo4j
+    name: Neo4j
+    description: 속성 그래프 모델 기반의 대표적인 그래프 데이터베이스.
+    tags: [database, tool]
+    sources:
+      - { title: Neo4j 공식 문서, url: "https://neo4j.com/docs/" }
+    relations:
+      - { type: IS_A, to: graph-database }
+      - { type: USES, to: property-graph }
+      - { type: USES, to: cypher }
+
+  - id: cypher
+    name: Cypher
+    description: Neo4j의 선언적 그래프 질의 언어. (a)-[:REL]->(b) 형태의 ASCII-art 패턴으로 질의한다.
+    tags: [query-language]
+    notes: MERGE는 있으면 매칭, 없으면 생성 — 멱등한 데이터 적재에 유용.
+    relations:
+      - { type: REQUIRES, to: property-graph }
+      - { type: CONTRASTS_WITH, to: sql }
+
+  - id: sql
+    name: SQL
+    description: 관계형 데이터베이스를 위한 표준 질의 언어.
+    tags: [query-language]
+    relations:
+      - { type: PART_OF, to: relational-database }

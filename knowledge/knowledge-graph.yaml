@@ -1,0 +1,31 @@
+domain: Knowledge Management
+
+concepts:
+  - id: knowledge-graph
+    name: 지식 그래프
+    description: 개념(엔티티)과 개념 사이의 의미적 관계를 그래프로 표현한 지식 저장소.
+    tags: [knowledge, data-model]
+    relations:
+      - { type: USES, to: graph-database }
+      - { type: USES, to: ontology }
+
+  - id: ontology
+    name: 온톨로지
+    description: 특정 도메인의 개념, 속성, 개념 간 관계를 형식적으로 정의한 체계.
+    tags: [knowledge, semantics]
+
+  - id: rag
+    name: RAG (Retrieval-Augmented Generation)
+    description: LLM이 답변을 생성하기 전에 외부 지식 저장소에서 관련 정보를 검색해 컨텍스트로 활용하는 기법.
+    tags: [llm, ai]
+    relations:
+      - { type: RELATED_TO, to: graphrag }
+
+  - id: graphrag
+    name: GraphRAG
+    description: 벡터 검색 대신(또는 함께) 지식 그래프를 탐색해 LLM에 구조화된 컨텍스트를 제공하는 RAG 방식.
+    tags: [llm, ai, knowledge]
+    relations:
+      - { type: EXAMPLE_OF, to: rag }
+      - { type: USES, to: knowledge-graph }
+      - { type: USES, to: neo4j }

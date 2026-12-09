@@ -1,0 +1,21 @@
+# 평가용 입력 (관계 없는 한국어 용어) → 정답 개념 ID
+- { input: 신장 결석, expected: S-1011 }
+- { input: 콩팥 돌, expected: S-1011 }
+- { input: 요관 결석, expected: S-1013 }
+- { input: 방광 결석, expected: S-1014 }
+- { input: 담석, expected: S-1101 }
+- { input: 당뇨병성 신장병증, expected: S-1052 }
+- { input: 고혈압성 신장질환, expected: S-1053 }
+- { input: 당뇨망막병증, expected: S-1054 }
+- { input: 급성 신부전, expected: S-1040 }
+- { input: 만성 콩팥병, expected: S-1041 }
+- { input: 신우신염, expected: S-1061 }
+- { input: 방광염, expected: S-1062 }
+- { input: 요로 감염, expected: S-1060 }
+- { input: 혈뇨, expected: S-1070 }
+- { input: 신장 산통, expected: S-1020 }
+- { input: 담도 산통, expected: S-1103 }
+- { input: 신장 낭종, expected: S-1030 }
+- { input: 다낭성 신장, expected: S-1031 }
+- { input: 담낭염, expected: S-1102 }
+- { input: 왼쪽 신장 결석, expected: S-1012 }

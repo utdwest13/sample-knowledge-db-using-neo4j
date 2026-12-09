@@ -1,0 +1,4 @@
+.env
+neo4j/
+.venv/
+__pycache__/

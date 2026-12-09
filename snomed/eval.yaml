@@ -19,3 +19,6 @@
 - { input: 다낭성 신장, expected: S-1031 }
 - { input: 담낭염, expected: S-1102 }
 - { input: 왼쪽 신장 결석, expected: S-1012 }
+# 상위 개념이 정답인 경우 (관계 보정이 하위 개념으로 잘못 내려가지 않는지 확인)
+- { input: 요로 결석, expected: S-1010 }
+- { input: 신장 질환, expected: S-1001 }

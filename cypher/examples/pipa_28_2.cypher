@@ -78,6 +78,8 @@ SET term.text = t.text, term.lang = t.lang, term.type = t.type, term.example = '
 MERGE (term)-[:DESCRIBES]->(c);
 
 // ── 규칙 (Rule) ───────────────────────────────────────────
+// 행위는 Rule에 직접 붙이지 않고 RuleAction 노드를 거친다 (docs/knowledge-schema.md 5.3).
+//   (Rule)-[:ACTION {order}]->(RuleAction)-[:ACTION_TYPE]->(Class:Action), (RuleAction)-[:OBJECT]->(Class)
 MATCH (agent:Class {id:'K-0101'}), (third:Class {id:'K-0102'}),
       (proc:Class {id:'K-0201'}), (prov:Class {id:'K-0202'}),
       (pinfo:Class {id:'K-0105'}), (idinfo:Class {id:'K-0106'}),
@@ -89,7 +91,9 @@ MERGE (r10:Rule {id:'R-0010'}) SET r10.example = 'pipa-28-2', r10.modality = '�
   r10.display = 'R-0010 동의 원칙 (단순화)',
   r10.text = '개인정보를 처리하려면 정보주체의 동의를 받아야 한다 (제15조 등 단순화)', r10.status = '초안'
 MERGE (r10)-[:SUBJECT]->(agent)
-MERGE (r10)-[:ACTION]->(proc)
+MERGE (s10:RuleAction {id:'R-0010-A1'}) SET s10.example = 'pipa-28-2', s10.display = '개인정보를 처리'
+MERGE (r10)-[:ACTION {order:1}]->(s10)
+MERGE (s10)-[:ACTION_TYPE]->(proc)
 MERGE (r10)-[:DERIVED_FROM]->(a15)
 
 // 제1항: 허용
@@ -99,8 +103,10 @@ MERGE (r42:Rule {id:'R-0042'}) SET r42.example = 'pipa-28-2', r42.modality = '�
   r42.text = '개인정보처리자는 통계작성·과학적 연구·공익적 기록보존 등을 위하여 동의 없이 가명정보를 처리할 수 있다',
   r42.status = '초안'
 MERGE (r42)-[:SUBJECT]->(agent)
-MERGE (r42)-[:ACTION]->(proc)
-MERGE (r42)-[:OBJECT]->(pinfo)
+MERGE (s42:RuleAction {id:'R-0042-A1'}) SET s42.example = 'pipa-28-2', s42.display = '가명정보를 처리'
+MERGE (r42)-[:ACTION {order:1}]->(s42)
+MERGE (s42)-[:ACTION_TYPE]->(proc)
+MERGE (s42)-[:OBJECT]->(pinfo)
 MERGE (r42)-[:PURPOSE]->(stat)
 MERGE (r42)-[:PURPOSE]->(sci)
 MERGE (r42)-[:PURPOSE]->(arch)
@@ -114,15 +120,19 @@ MERGE (r43:Rule {id:'R-0043'}) SET r43.example = 'pipa-28-2', r43.modality = '�
   r43.text = '가명정보를 제3자에게 제공할 때 특정 개인을 알아보기 위하여 사용될 수 있는 정보를 포함해서는 안 된다',
   r43.status = '초안'
 MERGE (r43)-[:SUBJECT]->(agent)
-MERGE (r43)-[:ACTION]->(prov)
-MERGE (r43)-[:OBJECT]->(idinfo)
+MERGE (s43:RuleAction {id:'R-0043-A1'}) SET s43.example = 'pipa-28-2', s43.display = '특정 개인을 알아보기 위하여 사용될 수 있는 정보를 포함하여 제공'
+MERGE (r43)-[:ACTION {order:1}]->(s43)
+MERGE (s43)-[:ACTION_TYPE]->(prov)
+MERGE (s43)-[:OBJECT]->(idinfo)
 MERGE (r43)-[:DERIVED_FROM]->(p2)
-MERGE (c1:Condition {id:'R-0043-C1'}) SET c1.example = 'pipa-28-2',
+MERGE (c1:RuleCondition {id:'R-0043-C1'}) SET c1.example = 'pipa-28-2',
   c1.attribute = '수령자', c1.operator = 'IS_A', c1.display = '수령자 IS_A 제3자'
 MERGE (r43)-[:CONDITION]->(c1)
 MERGE (c1)-[:VALUE]->(third);
 
 // ── display 자동 생성 ─────────────────────────────────────
-// Class의 display는 직접 쓰지 않고, 한국어 대표 Term에서 복사한다 (docs/knowledge-schema.md 3.3).
-MATCH (t:Term {type:'preferred', lang:'ko'})-[:DESCRIBES]->(c:Class)
+// Class의 display는 직접 쓰지 않고, 원문 언어의 대표 Term에서 복사한다 (docs/knowledge-schema.md 3.3).
+// 법령은 원문이 한국어이므로 lang:'ko'.
+// 이 예시의 Class만 대상으로 한다. 범위를 두지 않으면 원문이 영어인 다른 분야 Class의 display까지 한국어로 덮어쓴다.
+MATCH (t:Term {type:'preferred', lang:'ko'})-[:DESCRIBES]->(c:Class {example:'pipa-28-2'})
 SET c.display = t.text;

@@ -15,7 +15,7 @@ Knowledge DB 설계 문서에 나오는 용어의 정의입니다. 새 용어가
 | TBox (Terminological Box) | **용어 상자.** 개념과 일반 규칙. 언제나 참인 일반 지식 | "병원은 개인정보처리자의 일종이다" |
 | ABox (Assertional Box) | **사실 상자.** 특정 대상, 특정 시점의 사실 | "○○병원이 어제 가명정보를 A연구소에 제공했다" |
 | Knowledge DB가 담는 것 | TBox만 담음. ABox(실제 상황)는 질문할 때 입력으로 들어옴 | |
-| 세 층 | DB 안 지식의 세 종류. **분류층**(개념: Class, IS_A, Term), **규범층**(규칙: Rule, Condition), **근거층**(출처: Source) | |
+| 세 층 | DB 안 지식의 세 종류. **분류층**(개념: Class, IS_A, Term), **규범층**(규칙: Rule, RuleCondition), **근거층**(출처: Source) | |
 | 역량 질문 | 이 DB가 답해야 할 질문 목록. 설계와 테스트의 기준 | "병원이 가명정보를 외부에 제공해도 되나?" |
 | 고정 참조 개체 | 규칙이 직접 가리키고 거의 바뀌지 않는 개체. DB에 둘 수 있음 | 특정 법 조문, 개인정보보호위원회, 특정 가이드라인 판본 |
 | 상황 데이터 | 특정 대상·시점의 사실(ABox). DB 밖(EHR, FHIR 서버)에 두고 코드로 연결 | 환자의 검사 수치, 어제의 제공 사건 |
@@ -32,12 +32,13 @@ Knowledge DB 설계 문서에 나오는 용어의 정의입니다. 새 용어가
 | 범주 레이블 | Class의 큰 종류. 계층이 아니며 5개로 고정 | `:Agent`(주체), `:Action`(행위), `:Purpose`(목적), `:Object`(정보·대상), `:State`(사건·상태, 미결정) |
 | Term | 개념을 부르는 **표현**. 이름은 Class가 아니라 Term에만 있음 | "개인정보처리자", "처리자" |
 | Term 유형 | preferred(대표 이름) / synonym(동의어) / abbreviation(약어) / hidden(오타·옛 명칭, 검색용) | |
-| display | Class 표시용 이름. 한국어 대표 Term에서 자동 복사. 직접 수정하지 않음 | |
+| display | 개념 노드의 표시용 이름. **원문 언어의 대표 Term**에서 자동 복사하며 원문 표기 그대로임. 번역한 이름은 Term으로 붙임. 직접 수정하지 않음 | 원문이 영어면 `Risk group`, 한국어 이름 "위험군"은 Term |
 | definition | 어떤 문서에도 정의가 없는 개념에만 쓰는 짧은 설명 | |
 | Rule | 규칙 문장 하나를 노드로 만든 것 | R-0043 제3자 제공 금지 |
 | modality | 규칙의 강도. 값 목록은 분야 프로파일이 정함 | 법령: 의무, 금지, 허용 … |
 | predicate_text | 원문의 술어 그대로 | "처리할 수 있다" |
-| Condition | 규칙이 **언제 적용되는지.** attribute(무엇이) / operator(어떤 비교로) / value(어떤 값) | {보유 기간, <=, P1Y} |
+| RuleAction | 규칙의 **행위 하나.** 원문 문구(`display`)를 가지고, 행위 유형(`ACTION_TYPE`)과 대상(`OBJECT`) Class를 가리킴. 행위가 하나뿐이어도 거침. 규칙에 속하므로 규칙을 지우면 함께 사라짐 (**행위 항목**). 사전에 있는 Action 개념(**행위 유형**)과 구분 | '가명정보를 처리' → 처리 + 가명정보 |
+| RuleCondition | 규칙이 **언제 적용되는지.** attribute(무엇이) / operator(어떤 비교로) / value(어떤 값) | {보유 기간, <=, P1Y} |
 | Source | 근거 문서와 그 안의 위치 | 법 > 조 > 항 > 호 |
 | text_status | 출처 원문의 상태. 확인됨 / 미확인 / 미수집 | |
 | status | 검토 상태. 초안 / 검토됨 | |
@@ -50,11 +51,12 @@ Knowledge DB 설계 문서에 나오는 용어의 정의입니다. 새 용어가
 | IS_A | A는 B의 일종 (분류). 하위 개념이 상위 개념에 걸린 규칙을 물려받음 |
 | PART_OF | A는 B의 일부 |
 | SUBJECT | **수범자.** 규칙의 의무·금지·허용을 받는 자이자, 규제되는 행위를 하는 자 |
-| ACTION | 규제되는 행위. 수범자가 직접 하는 행위로 잡음 |
-| OBJECT | 행위가 직접 다루는 것. 정보, 업무, 사람 모두 가능 |
+| ACTION | 규제되는 행위. 수범자가 직접 하는 행위로 잡음. Rule → RuleAction(행위 항목) 연결 |
+| ACTION_TYPE | RuleAction → Class:Action 연결. 그 행위 항목이 **어떤 유형의 행위인지** |
+| OBJECT | 행위가 직접 다루는 것. 정보, 업무, 사람 모두 가능. RuleAction에 붙음 |
 | PARTY {role} (미결정) | 대상 외에 행위에 관여하는 다른 당사자 (수령자, 수탁자 등) |
 | PURPOSE | 행위의 목적 |
-| CONDITION | Rule → Condition 연결 |
+| CONDITION | Rule → RuleCondition 연결 |
 | VALUE | 조건의 비교 값이 개념일 때 그 Class를 가리킴 |
 | EXCEPTION_TO | A 규칙이 적용되면 B 규칙은 적용되지 않음 |
 | DERIVED_FROM | 규칙의 근거 출처 |
@@ -64,7 +66,7 @@ Knowledge DB 설계 문서에 나오는 용어의 정의입니다. 새 용어가
 | SAME_AS | 외부 개념과 같음 (SNOMED CT 등) |
 | ENSURES (미결정) | 감독·조치 규칙이 지켜지게 하려는 다른 규칙을 가리킴 |
 | 사실 관계 (미결정) | 규칙이 아닌 Class 간 일반 관계(예: `INTERACTS_WITH`). "일반적으로 그렇다"는 뜻이며 빈도·근거 수준을 속성으로 가질 수 있음 |
-| HAS_ACTION / HAS_OBJECT (미결정) | 개념을 **구성하는** 행위·대상 (정의 관계). Rule의 ACTION / OBJECT와 구분 |
+| HAS_ACTION / HAS_OBJECT (미결정) | 개념을 **구성하는** 행위·대상 (정의 관계). RuleAction의 ACTION_TYPE / OBJECT와 구분 |
 
 ## ④ 설계 개념
 
@@ -77,8 +79,8 @@ Knowledge DB 설계 문서에 나오는 용어의 정의입니다. 새 용어가
 | subject_inferred | 원문에 없는 수범자를 문맥으로 채웠음을 표시 |
 | 사건 / 상태 | 사건은 시점(유출, 동의), 상태는 기간(위탁 관계 유지 중) |
 | 기본값 추론 | 상위 개념의 규칙·사실을 하위 개념이 물려받되, 하위 개념에 따로 기록된 것이 있으면 그것을 우선하는 추론. 상속은 이 방식으로 다룸 |
-| 평가기 | Condition을 상황 값과 비교하는 코드 |
-| 역할 어휘 (미결정) | PARTY의 role과 Condition의 attribute에 쓸 이름 목록. 계층을 가짐 |
+| 평가기 | RuleCondition을 상황 값과 비교하는 코드 |
+| 역할 어휘 (미결정) | PARTY의 role과 RuleCondition의 attribute에 쓸 이름 목록. 계층을 가짐 |
 | 검증 네 층 | 구조 검증, 원문 대조, 의미 검토, 기능 검증 |
 
 ## ⑤ 온톨로지·표준 용어
@@ -94,7 +96,7 @@ Knowledge DB 설계 문서에 나오는 용어의 정의입니다. 새 용어가
 | 열린 세계 가정 | 정보가 없으면 "모름"으로 보는 OWL의 방식. 그래서 "기록 없음 = 위반" 판단이 어려움 |
 | 단조 논리 | 새 사실이 기존 결론을 뒤집지 못함. 그래서 예외 표현이 어려움 |
 | SKOS | 용어(대표 이름, 동의어) 표준. Term 설계의 기준 |
-| ODRL | 정책 표현 표준. Rule과 Condition 설계의 기준 |
+| ODRL | 정책 표현 표준. Rule과 RuleCondition 설계의 기준 |
 | LegalRuleML | 법령 규칙, 예외, 충돌 표현 표준 |
 | SHACL | 그래프 구조 검증 표준. 우리 검증 쿼리에 해당 |
 | n항 관계 (reification) | 둘보다 많은 것을 잇는 관계를 노드로 만드는 패턴. Rule이 노드인 이유 |

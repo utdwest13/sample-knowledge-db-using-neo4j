@@ -36,7 +36,7 @@
 DB에 담는 지식은 성격에 따라 세 층으로 나뉩니다. 저장은 Neo4j 하나에 함께 하고, 층마다 적용하는 원칙과 도구를 다르게 합니다.
 
 ```
-규범층   Rule, Condition, EXCEPTION_TO      → 그래프 + 판단 코드
+규범층   Rule, RuleCondition, EXCEPTION_TO      → 그래프 + 판단 코드
            │ SUBJECT / ACTION / OBJECT / PURPOSE / VALUE 로 아래 개념을 "사용"
 분류층   Class, IS_A, PART_OF, Term          → 온톨로지 원칙 (OWL로 내보내기 가능)
            │ DEFINED_IN / DERIVED_FROM
@@ -123,6 +123,7 @@ OWL 추론기는 다음이 필요할 때 함께 씁니다.
 ```
 
 - `( )` 안에 쓰면 노드, `[ ]` 안에 쓰면 관계입니다.
+- **이름 쓰는 법:** 레이블은 단어를 붙여 쓰고 단어마다 첫 글자를 대문자로 씁니다(`RuleAction`). 관계는 전부 대문자로 쓰고 단어 사이에 밑줄을 넣습니다(`ACTION_TYPE`, `IS_A`). 속성은 소문자와 밑줄로 씁니다(`text_status`).
 - 레이블은 노드의 종류 표시이고, 한 노드에 여러 개 붙일 수 있습니다.
 
 ## 3. 노드
@@ -139,7 +140,8 @@ OWL 추론기는 다음이 필요할 때 함께 씁니다.
 | `:State` | 상태, 사건 (범주, 잠정) | |
 | `:Term` | 개념을 가리키는 표현 | `id`, `text`, `lang`, `type`, `embedding` (가리키는 Class는 `DESCRIBES` 관계로만 표현) |
 | `:Rule` | 규칙 하나 | `id`, `modality`, `predicate_text`, `text`, `effective_from`, `effective_to`, `status` |
-| `:Condition` | 규칙의 세부 조건 | `attribute`, `operator`, `value` |
+| `:RuleCondition` | 규칙의 세부 조건 | `attribute`, `operator`, `value` |
+| `:RuleAction` | 규칙이 하게 하거나 규율하는 **행위 하나** (5.3) | `id`, `display`(원문 문구) |
 | `:Source` | 모든 출처 노드 (7장) | `id`, `display`, `text`, `text_status` |
 | `:Document`, `:Section` | 일반 문서와 그 절 (`:Source`와 함께) | `title`, `url` |
 | 분야별 출처 레이블 | 법령의 `:Law`, `:Article` 등. 분야 프로파일에서 정함 | |
@@ -179,7 +181,10 @@ OWL 추론기는 다음이 필요할 때 함께 씁니다.
 - 다른 범주를 연상시키는 단어를 이름에 넣지 않습니다. 예를 들어 Purpose 이름에 '사용'이나 '처리'를 넣지 않습니다.
 - 정의(뜻풀이)는 Term이 아닙니다. 아래 3.4를 따릅니다.
 
-**Class에는 `name` 속성을 두지 않습니다.** 이름의 원본은 Term 하나뿐입니다. Class에 이름을 또 두면 Term과 값이 달라질 수 있고, 어떤 표현을 대표로 볼지도 애매해집니다. 다만 Neo4j Browser에 노드를 표시하거나 쿼리를 읽기 쉽게 하려고, 로더가 대표 Term에서 **자동으로 만드는** `display` 속성은 둘 수 있습니다. 이 속성은 직접 수정하지 않고, 검색이나 매칭에도 쓰지 않습니다.
+**Class에는 `name` 속성을 두지 않습니다.** 이름의 원본은 Term 하나뿐입니다. Class에 이름을 또 두면 Term과 값이 달라질 수 있고, 어떤 표현을 대표로 볼지도 애매해집니다. 다만 Neo4j Browser에 노드를 표시하거나 쿼리를 읽기 쉽게 하려고, 로더가 **원문 언어의 대표 Term에서 자동으로 복사하는** `display` 속성은 둘 수 있습니다. 이 속성은 직접 수정하지 않고, 검색이나 매칭에도 쓰지 않습니다.
+
+- `display`는 **원문 표기 그대로**입니다. 원문이 한국어인 법령은 한국어 대표 Term, 원문이 영어인 자료(예: WHO 가이드라인)는 영어 대표 Term에서 복사합니다.
+- 번역한 이름은 `display`로 쓰지 않고 **Term으로 붙입니다**(`lang`, `status: 초안`). 검증되지 않은 번역이 대표 이름이 되는 것을 막기 위해서입니다.
 
 **동음이의어:** 같은 텍스트의 Term이 여러 Class를 가리킬 수 있습니다. 어느 쪽인지는 주변 관계나 LLM이 판단합니다.
 
@@ -228,13 +233,14 @@ OWL 추론기는 다음이 필요할 때 함께 씁니다.
 | 분류 | `IS_A` | Class → Class | A는 B의 일종 | 전이적. `rdfs:subClassOf` |
 | | `PART_OF` | Class → Class | A는 B의 일부 | 전이적. OBO RO `part of` (BFO_0000050) |
 | 규칙 구성 | `SUBJECT` | Rule → Class | 누가 | |
-| | `ACTION` | Rule → Class:Action | 무엇을 하는가 | |
-| | `OBJECT` | Rule → Class (범주 제한 없음) | 행위가 직접 다루는 것 (무엇을, 누구를) | ODRL `target` |
-| | `PARTY {role}` | Rule → Class | 대상 외의 다른 당사자. **검토 중** (11장) | 역할 어휘 계층으로 OWL `subPropertyOf`를 흉내 냄 |
+| | `ACTION {order}` | Rule → RuleAction | 규칙의 행위 하나. 여럿이면 `order`로 순서 (5.3) | |
+| | `ACTION_TYPE` | RuleAction → Class:Action | 그 행위의 유형 (무엇을 하는가) | ODRL `action` |
+| | `OBJECT` | RuleAction → Class (범주 제한 없음) | 그 행위가 직접 다루는 것 (무엇을, 누구를) | ODRL `target` |
+| | `PARTY {role}` | RuleAction → Class | 대상 외의 다른 당사자. **검토 중** (11장) | 역할 어휘 계층으로 OWL `subPropertyOf`를 흉내 냄 |
 | | `PURPOSE` | Rule → Class:Purpose | 어떤 목적일 때 | |
-| | `CONDITION` | Rule → Condition | 세부 조건 | ODRL `constraint` 참고 |
+| | `CONDITION` | Rule → RuleCondition | 세부 조건 | ODRL `constraint` 참고 |
 | | `EXCEPTION_TO` | Rule → Rule | A가 적용되면 B는 적용되지 않음 | LegalRuleML 참고 |
-| 조건 값 | `VALUE` | Condition → Class | 조건의 비교 값이 개념일 때 | |
+| 조건 값 | `VALUE` | RuleCondition → Class | 조건의 비교 값이 개념일 때 | |
 | 출처 | `DERIVED_FROM` | Rule → Source | 규칙의 근거 | |
 | | `DEFINED_IN` | Class → Source | 개념의 정의가 있는 곳 | |
 | | `REFERS_TO` | Source → Source | "제○조에 따라" 같은 참조 | |
@@ -251,16 +257,16 @@ OWL 추론기는 다음이 필요할 때 함께 씁니다.
 > "개인정보처리자는 통계작성 목적으로 가명정보를 처리할 수 있다." (개인정보 보호법 제28조의2 제1항)
 
 ```
-                     (개인정보처리자 :Class:Agent)
-                                ▲
-                             SUBJECT
-                                │
-(처리 :Class:Action) ◀─ACTION─ (R-0042 :Rule) ─OBJECT─▶ (가명정보 :Class:Object)
-                         modality: 허용
-                                │
-                   PURPOSE ─────┼───── DERIVED_FROM
-                      ▼                     ▼
-       (통계작성 :Class:Purpose)   (제28조의2 제1항 :Paragraph)
+          (개인정보처리자 :Class:Agent)
+                     ▲
+                  SUBJECT                                         ┌─ACTION_TYPE─▶ (처리 :Class:Action)
+                     │                                            │
+              (R-0042 :Rule) ─ACTION {order:1}─▶ (R-0042-A1 :RuleAction)
+              modality: 허용                      display: '가명정보를 처리'
+                     │                                            │
+        PURPOSE ─────┼───── DERIVED_FROM                          └─OBJECT─▶ (가명정보 :Class:Object)
+           ▼                     ▼
+(통계작성 :Class:Purpose)   (제28조의2 제1항 :Paragraph)
 ```
 
 ```cypher
@@ -271,8 +277,10 @@ MERGE (pur:Class:Purpose  {id:'K-0300'})   // 통계작성
 MERGE (src:Paragraph      {id:'PIPA-28-2-1@<시행일>'})
 CREATE (r:Rule {id:'R-0042', modality:'허용',
                 text:'개인정보처리자는 통계작성 목적으로 가명정보를 처리할 수 있다'})
-CREATE (r)-[:SUBJECT]->(agent), (r)-[:ACTION]->(act), (r)-[:OBJECT]->(obj),
-       (r)-[:PURPOSE]->(pur), (r)-[:DERIVED_FROM]->(src)
+CREATE (step:RuleAction {id:'R-0042-A1', display:'가명정보를 처리'})
+CREATE (r)-[:SUBJECT]->(agent), (r)-[:PURPOSE]->(pur), (r)-[:DERIVED_FROM]->(src),
+       (r)-[:ACTION {order:1}]->(step),
+       (step)-[:ACTION_TYPE]->(act), (step)-[:OBJECT]->(obj)
 ```
 
 **Rule 속성**
@@ -289,9 +297,10 @@ CREATE (r)-[:SUBJECT]->(agent), (r)-[:ACTION]->(act), (r)-[:OBJECT]->(obj),
 - 동사마다 관계 타입을 만들면 타입이 끝없이 늘어나고, '제공 IS_A 처리' 같은 행위 계층을 표현할 수 없습니다.
 
 **여러 개일 때의 해석**
-- 같은 역할 관계가 여러 개면(예: OBJECT 2개) **OR**로 봅니다. 하나라도 해당하면 적용됩니다.
+- 같은 역할 관계가 여러 개면(예: 한 RuleAction의 OBJECT 2개, Rule의 PURPOSE 3개) **OR**로 봅니다. 하나라도 해당하면 적용됩니다.
+- RuleAction이 여러 개면 **모두** 그 규칙의 행위이고, `order` 순서로 읽습니다 (5.3).
 - CONDITION이 여러 개면 **AND**로 봅니다. 모두 충족해야 적용됩니다.
-- "A이고 (B 또는 C)" 같은 복잡한 조합은 조건 묶음 노드(`:ConditionGroup {op:'OR'}`)로 표현합니다. 실제로 필요한 조항이 나올 때 도입합니다.
+- "A이고 (B 또는 C)" 같은 복잡한 조합은 조건 묶음 노드(`:RuleConditionGroup {op:'OR'}`)로 표현합니다. 실제로 필요한 조항이 나올 때 도입합니다.
 
 ### 5.1 modality: 규칙의 강도
 
@@ -314,8 +323,8 @@ modality는 규칙의 강도(해야 함, 하면 안 됨, 해도 됨 등)를 나�
 | 역할 | 의미 정의 | 표준 참고 |
 |---|---|---|
 | `SUBJECT` | **수범자**: 그 규칙의 의무, 금지, 허용을 받는 자 (문장의 주어가 아님). 규칙이 규제하는 행위의 행위자와 같음 | ODRL `assignee`, LegalRuleML bearer |
-| `ACTION` | 규율되는 행위 | |
-| `OBJECT` | 그 행위가 **직접 다루는 것** (무엇을, 누구를). 범주 제한 없음: 정보·업무뿐 아니라 Agent도 올 수 있음 (감독, 지정, 제재) | ODRL `target` |
+| `ACTION` / `ACTION_TYPE` | 규율되는 행위. Rule이 `ACTION`으로 RuleAction을 가리키고, RuleAction이 `ACTION_TYPE`으로 행위 개념을 가리킴 (5.3) | |
+| `OBJECT` | 그 행위가 **직접 다루는 것** (무엇을, 누구를). 범주 제한 없음: 정보·업무뿐 아니라 Agent도 올 수 있음 (감독, 지정, 제재). RuleAction에 붙음 | ODRL `target` |
 | `PARTY {role}` | 대상과 별개로 행위에 관여하는 **다른 당사자** (수령자, 수탁자, 신고 기관 등). **검토 중** (11장, 기존 `COUNTERPART` 안 대체) | |
 | `PURPOSE` | 행위의 목적 | |
 
@@ -399,24 +408,78 @@ modality는 규칙의 강도(해야 함, 하면 안 됨, 해도 됨 등)를 나�
 - ACTION은 **수범자가 직접 하는 행위**로 잡습니다 (감독, 조치, 보장 등).
 - 행위가 직접 다루는 것은 OBJECT, 그 밖의 당사자는 PARTY로 구분합니다.
 
+### 5.3 RuleAction: 행위는 노드를 거친다
+
+행위와 대상(`OBJECT`)은 Rule에 직접 붙이지 않고, **RuleAction 노드 하나에 묶어** 붙입니다. 행위가 하나뿐인 규칙도 같습니다.
+
+```
+(:Rule) ─ACTION {order:1}─▶ (:RuleAction {display:'가명정보를 처리'})
+                               ├─ACTION_TYPE─▶ (처리 :Class:Action)  어떤 유형의 행위인가
+                               └─OBJECT──────▶ (가명정보 :Class:Object) 무엇을 대상으로
+```
+
+**이유**
+- 한 규칙에 행위가 여럿인 원문이 있습니다. 예를 들어 WHO의 결정표는 한 행에 "제안 → 선택 → 시행"처럼 행위를 세 개 둡니다. `ACTION`과 `OBJECT`를 Rule에 직접 붙이면 어느 대상이 어느 행위의 것인지 알 수 없습니다.
+- 행위가 하나일 때만 직접 붙이면 구조가 둘이 되어, 조회문이 두 경우를 모두 다뤄야 합니다. 그래서 **하나로 통일**합니다.
+- RuleCondition과 같은 방식입니다. Rule은 "언제"를 RuleCondition 노드로, "무엇을"을 RuleAction 노드로 가집니다.
+
+**RuleAction과 Action 개념의 구분**
+
+RuleAction은 규칙 문장 속에 쓰인 **구절**이고, Action(Class)은 사전에 있는 **단어**입니다.
+
+| 물음 | RuleAction (행위 항목) | Class `:Action` (행위 유형) |
+|---|---|---|
+| 무엇에 답하나 | "이 규칙이 무엇을 하라고 하는가" | "그것은 어떤 종류의 행위인가" |
+| 규칙을 지우면 | 함께 사라짐 | 남음 |
+| 여러 규칙이 함께 쓰나 | 아니요. 규칙 하나에만 속함 | 네 |
+| 이름(Term), 동의어, 상하위 | 없음. 원문 구절만 | 있음 (`제공 IS_A 처리`) |
+| 대상(`OBJECT`) | 붙음 | 안 붙음 |
+
+- 헷갈리면 **"규칙을 지우면 이것도 사라지는가?"**를 묻습니다. 사라지면 RuleAction, 남으면 Action입니다.
+- 같은 구절이 여러 규칙에 나와도 RuleAction은 규칙마다 따로 만듭니다. 함께 쓰는 것은 그 아래의 개념입니다.
+- 원문이 한 단위로 부르는 행위("흉부 X선 촬영")는 쪼개지 않고 Action 개념 하나로 둘 수 있습니다. 이때 RuleAction은 `ACTION_TYPE`만 가지고 `OBJECT`는 없습니다 (11장 '개념의 정의 관계'의 사전 조합 원칙).
+- RuleCondition도 같습니다. `보유 기간 <= 1년`은 규칙에 속한 조건 한 건이고, 그것이 가리키는 개념은 규칙과 상관없이 남습니다.
+
+**이름에 Rule을 붙인 이유:** 규칙에 속한 노드임을 이름으로 드러내고, 분야 용어와 겹치지 않게 하기 위해서입니다. `Condition`은 FHIR에서 환자의 질환을 뜻하는 리소스 이름이고, `Act`는 법령에서 법률을 뜻합니다.
+
+**행위가 여럿일 때:** RuleAction을 Rule에 여러 개 직접 붙이고 `order`로 순서를 둡니다. 뜻은 "모두, 이 순서로"입니다. RuleCondition을 여러 개 직접 붙이면 "모두 충족(AND)"인 것과 같습니다. "이 중 하나를 택한다"처럼 기본 뜻과 다른 조합은 묶음 노드(`:RuleActionGroup`, 조건 쪽의 `:RuleConditionGroup`에 대응)로 표현합니다. 실제로 필요한 원문이 나올 때 도입합니다.
+
+**RuleAction 속성**
+- `id`: 규칙 ID + 순번 (예: `R-0042-A1`)
+- `display`: 그 행위를 말하는 **원문 문구 그대로**. 판단에는 쓰지 않습니다.
+- `status`: 행위 유형·대상 분해를 사람이 검토했는지 (`초안` / `검토됨`)
+
+**어디에 붙이나**
+
+| 역할 | 붙는 곳 | 이유 |
+|---|---|---|
+| `ACTION_TYPE`(행위 유형), `OBJECT` | RuleAction | 행위마다 다름 |
+| `PARTY {role}` (검토 중) | RuleAction | 수령자·수탁자는 그 행위의 당사자 |
+| `SUBJECT`, `CONDITION`, `EXCEPTION_TO`, `DERIVED_FROM`, modality | Rule | 문장 전체에 걸림 |
+| `PURPOSE` | Rule (잠정) | 행위마다 목적이 다른 원문이 나오면 다시 검토 (11장) |
+
+**원문은 있는데 분해하지 못한 행위:** `display`만 가진 RuleAction으로 넣고 `status: 초안`으로 둡니다. 행위 유형과 대상 Class는 나중에 붙입니다.
+
+**줄임 표기:** 이 문서의 그림에서 `(R) ─ACTION─▶ (처리) ─OBJECT─▶ (가명정보)`처럼 쓴 것은 RuleAction 하나를 생략한 표기입니다. 실제 그래프에는 항상 RuleAction이 있습니다.
+
 ## 6. 조건
 
-### 6.1 역할 관계와 Condition 노드
+### 6.1 역할 관계와 RuleCondition 노드
 
 | 조건 | 표현 |
 |---|---|
 | 값이 개념이고 자주 나오는 역할 (주체, 행위, 대상, 목적) | 역할 관계: `SUBJECT`, `ACTION`, `OBJECT`, `PURPOSE` |
-| 그 밖의 조건 (숫자, 기간, 부정, 상태) | `CONDITION` → `:Condition` 노드 |
+| 그 밖의 조건 (숫자, 기간, 부정, 상태) | `CONDITION` → `:RuleCondition` 노드 |
 
 역할 관계는 위 4개로 닫아 둡니다. 계속 늘리면 관계 타입이 다시 늘어납니다.
 
-### 6.2 Condition: 무엇이 / 어떤 비교로 / 어떤 값
+### 6.2 RuleCondition: 무엇이 / 어떤 비교로 / 어떤 값
 
 ```
-(:Condition {attribute:'목적',        operator:'NOT_IS_A'})  ─VALUE─▶ (:Class:Purpose 상업적 목적)
-(:Condition {attribute:'정보주체 수',  operator:'>=', value:1000000})
-(:Condition {attribute:'보유 기간',    operator:'<=', value:'P1Y'})
-(:Condition {attribute:'동의 여부',    operator:'=',  value:true})
+(:RuleCondition {attribute:'목적',        operator:'NOT_IS_A'})  ─VALUE─▶ (:Class:Purpose 상업적 목적)
+(:RuleCondition {attribute:'정보주체 수',  operator:'>=', value:1000000})
+(:RuleCondition {attribute:'보유 기간',    operator:'<=', value:'P1Y'})
+(:RuleCondition {attribute:'동의 여부',    operator:'=',  value:true})
 ```
 
 - `attribute`: **정해진 목록**에서만 씁니다. '목적', '처리 목적', '이용 목적'이 따로 생기면 비교할 수 없습니다.
@@ -430,24 +493,24 @@ modality는 규칙의 강도(해야 함, 하면 안 됨, 해도 됨 등)를 나�
 2. 다른 이름으로도 불리나? (통계작성 = 통계 목적)
 3. 여러 규칙이 같은 값을 쓰나? (민감정보)
 
-크기 비교만 하는 숫자, 기간, 날짜, 참/거짓은 Condition의 `value` 속성에 둡니다.
+크기 비교만 하는 숫자, 기간, 날짜, 참/거짓은 RuleCondition의 `value` 속성에 둡니다.
 
 처음에는 속성으로 두었다가 상하위나 동의어가 필요해지면 Class로 바꿔도 됩니다.
 
 ### 6.4 상태 조건과 "~하는 동안"
 
-"위탁 관계가 유지되는 동안 감독하여야 한다"의 "위탁 관계가 유지되는 동안"은 의무의 내용이 아니라 규칙이 언제 적용되는가이므로 Condition으로 표현합니다.
+"위탁 관계가 유지되는 동안 감독하여야 한다"의 "위탁 관계가 유지되는 동안"은 의무의 내용이 아니라 규칙이 언제 적용되는가이므로 RuleCondition으로 표현합니다.
 
 ```
 (R {modality:'의무'}) ─SUBJECT→ (개인정보처리자)
                       ─ACTION→  (감독)
                       ─OBJECT→  (수탁자)
-                      ─CONDITION→ (:Condition {attribute:'위탁 관계', operator:'=', value:true})
+                      ─CONDITION→ (:RuleCondition {attribute:'위탁 관계', operator:'=', value:true})
 ```
 
-- **"동안"은 따로 표현하지 않습니다.** Condition은 질문 시점의 상황으로 평가하므로 "지금 그 상태인가"로 판단합니다. 과거 시점 질문은 11장 "시간"에서 다룹니다.
+- **"동안"은 따로 표현하지 않습니다.** RuleCondition은 질문 시점의 상황으로 평가하므로 "지금 그 상태인가"로 판단합니다. 과거 시점 질문은 11장 "시간"에서 다룹니다.
 - **말에 이미 들어 있는 조건이라도 명시합니다.** 상태값에 따라 적용되는 규칙 묶음이 갈립니다. 예: 유지 중이면 감독 의무, 종료되었으면 반환·파기 같은 종료 후 의무.
-- **참/거짓으로 충분한 상태는 Class로 만들지 않고** Condition attribute로 둡니다. 여러 규칙이 쓰는 상태는 attribute 목록에 올립니다.
+- **참/거짓으로 충분한 상태는 Class로 만들지 않고** RuleCondition attribute로 둡니다. 여러 규칙이 쓰는 상태는 attribute 목록에 올립니다.
 - **잠정 약속:** 두 당사자 사이의 상태를 가리키는 attribute는 SUBJECT와 OBJECT 사이의 관계로 해석합니다.
 
 ### 6.5 VALUE 관계의 뜻
@@ -455,7 +518,7 @@ modality는 규칙의 강도(해야 함, 하면 안 됨, 해도 됨 등)를 나�
 `VALUE`는 **"이 조건에서 비교할 값이 이 Class다"**라는 뜻입니다. 개념에 대한 사실을 말하는 관계가 아니라, 조건이 비교 기준으로 쓰는 개념을 가리키는 참조입니다. ODRL의 `rightOperand`, OWL restriction `수령자 some 제3자`의 `제3자` 부분에 해당합니다.
 
 ```
-(R-0043:Rule) ─CONDITION─▶ (C1:Condition {attribute:'수령자', operator:'IS_A'})
+(R-0043:Rule) ─CONDITION─▶ (C1:RuleCondition {attribute:'수령자', operator:'IS_A'})
                                 └─VALUE─▶ (제3자 :Class)
 // "수령자가 제3자의 일종이면"
 ```
@@ -471,7 +534,7 @@ modality는 규칙의 강도(해야 함, 하면 안 됨, 해도 됨 등)를 나�
 
 값을 Class로 가리키면 상속을 쓸 수 있습니다. 예를 들어 `외부 연구기관 IS_A 제3자`이면 외부 연구기관에 대한 상황도 이 조건을 만족합니다. 동의어(Term)와 재사용도 가능해집니다. 1.1절의 세 층으로 보면, `SUBJECT`·`OBJECT`처럼 규범층이 분류층을 사용하는 다리입니다.
 
-`VALUE`는 **아직 역할 관계로 승격되지 않은 비교 조건**의 값을 담는 범용 통로입니다. 위 예의 "수령자"는 행위(제공)에 관여하는 다른 당사자입니다. 11장의 `PARTY {role}` 안을 도입하면 이 조건은 `(R-0043)-[:PARTY {role:'수령자'}]->(제3자)`로 바뀝니다. 이때 Condition의 attribute '수령자'와 PARTY의 role '수령자'는 같은 역할 어휘를 씁니다. 승격할 역할이 없는 조건(기간, 숫자, 부정)은 계속 Condition으로 남습니다.
+`VALUE`는 **아직 역할 관계로 승격되지 않은 비교 조건**의 값을 담는 범용 통로입니다. 위 예의 "수령자"는 행위(제공)에 관여하는 다른 당사자입니다. 11장의 `PARTY {role}` 안을 도입하면 이 조건은 `(R-0043)-[:PARTY {role:'수령자'}]->(제3자)`로 바뀝니다. 이때 RuleCondition의 attribute '수령자'와 PARTY의 role '수령자'는 같은 역할 어휘를 씁니다. 승격할 역할이 없는 조건(기간, 숫자, 부정)은 계속 RuleCondition으로 남습니다.
 
 ## 7. 출처 (Source)
 
@@ -532,8 +595,9 @@ modality는 규칙의 강도(해야 함, 하면 안 됨, 해도 됨 등)를 나�
 ```cypher
 // "병원이 가명정보를 제공해도 되나?"  (병원 IS_A 개인정보처리자, 제공 IS_A 처리)
 MATCH (r:Rule)-[:SUBJECT]->(:Class)<-[:IS_A*0..]-(:Class {id:$subject}),
-      (r)-[:ACTION]->(:Class)<-[:IS_A*0..]-(:Class {id:$action}),
-      (r)-[:OBJECT]->(:Class)<-[:IS_A*0..]-(:Class {id:$object})
+      (r)-[:ACTION]->(step:RuleAction),
+      (step)-[:ACTION_TYPE]->(:Class)<-[:IS_A*0..]-(:Class {id:$action}),
+      (step)-[:OBJECT]->(:Class)<-[:IS_A*0..]-(:Class {id:$object})
 OPTIONAL MATCH (r)-[:PURPOSE]->(p)
 OPTIONAL MATCH (r)-[:CONDITION]->(c)
 OPTIONAL MATCH (r)-[:DERIVED_FROM]->(src)
@@ -552,7 +616,7 @@ RETURN r, collect(DISTINCT p) AS purposes, collect(DISTINCT c) AS conditions,
 ```
 ① 분류:   상황의 주체·행위·대상·목적을 Class로 연결 (Term 벡터 검색 + LLM)
 ② 그래프: 역할 관계와 IS_A 상속으로 후보 규칙 찾기
-③ 평가기: 각 규칙의 Condition을 상황 값과 비교 (코드)
+③ 평가기: 각 규칙의 RuleCondition을 상황 값과 비교 (코드)
 ④ 결과:   적용됨 / 적용 안 됨 / 정보 부족 ("보유 기간을 알려 주세요") + 근거 조항
 ```
 
@@ -593,7 +657,8 @@ RETURN r, collect(DISTINCT p) AS purposes, collect(DISTINCT c) AS conditions,
 | **4. 기능 검증** | 역량 질문에 기대한 답이 나오나 | 테스트 세트 (자동) | 역량 질문 전부, 변경할 때마다 | ⑤ 이후 |
 
 **1. 구조 검증** (Cypher, RDF의 SHACL에 해당)
-- 모든 Rule에 modality, SUBJECT, ACTION, `DERIVED_FROM`이 있는가
+- 모든 Rule에 modality, SUBJECT, `DERIVED_FROM`, 그리고 RuleAction이 하나 이상 있는가
+- 모든 RuleAction에 `display`(원문 문구)가 있는가. 행위 유형 Class(`ACTION_TYPE`)가 없으면 `status: 초안`인가
 - modality가 프로파일의 값 목록 중 하나인가
 - `IS_A`에 순환이 없는가
 - 모든 Class에 한국어 대표 Term이 정확히 하나 있는가
@@ -626,10 +691,11 @@ RETURN r, collect(DISTINCT p) AS purposes, collect(DISTINCT c) AS conditions,
 |---|---|
 | **역량 질문 (가장 먼저)** | 이 DB가 답해야 할 질문 5~10개. 필요한 Class, 관계, 평가 문항이 여기서 정해짐 |
 | 대상 문서 | 분야마다 첫 번째로 넣을 문서, 외부 전송 가능 여부 (프로파일의 예제) |
+| RuleAction의 세부 | ① `PURPOSE`를 Rule에 둘지 RuleAction에 둘지 (잠정 Rule) ② 행위가 여럿일 때 "모두, 순서대로" 외의 조합(택일, 선후 조건)을 `:RuleActionGroup`으로 표현할지 (5.3) |
 | 범주 이름 | `:Object`가 역할 `OBJECT`와 이름이 겹침. `OBJECT`에는 Agent도 오므로(예: 수탁자를 감독) `:Information`으로 바꾸는 안 검토 중 |
 | 당사자 역할 (`PARTY {role}`) | 아래 '당사자 역할과 역할 어휘' (기존 `COUNTERPART` 안 대체) |
 | `ABOUT` | 정보가 어떤 Agent에 관한 것인지. 예: `(개인정보)-[:ABOUT]->(정보주체)` |
-| `attribute` 목록 | Condition에 쓸 항목 이름의 초기 목록. 당사자 역할 어휘와 합치는 안 검토 |
+| `attribute` 목록 | RuleCondition에 쓸 항목 이름의 초기 목록. 당사자 역할 어휘와 합치는 안 검토 |
 | 의무의 내용·기준 | 아래 '의무의 내용과 기준' |
 | `:State` 범주 | 상태·사건 범주가 필요한지, 이름을 무엇으로 할지. 근거 사례: '유출 사실을 통지', '동의를 받다'처럼 명사화된 사건·사실이 OBJECT가 되는 경우 (아래 '절을 대상으로 하는 경우'). 사건과 상태를 나눌지는 아래 '사건과 상태' |
 | 절을 대상으로 하는 경우 | 내부 구조가 있는 절을 OBJECT로 담는 방법. 아래 '절을 대상으로 하는 경우' |
@@ -660,9 +726,9 @@ RETURN r, collect(DISTINCT p) AS purposes, collect(DISTINCT c) AS conditions,
 
 - **관계 이름은 Rule의 역할 관계와 구분합니다.**
 
-  | | `ACTION` / `OBJECT` | `HAS_ACTION` / `HAS_OBJECT` |
+  | | `ACTION_TYPE` / `OBJECT` | `HAS_ACTION` / `HAS_OBJECT` |
   |---|---|---|
-  | 출발 노드 | **Rule** (규칙) | **Class** (개념) |
+  | 출발 노드 | **Rule의 RuleAction** (규칙) | **Class** (개념) |
   | 뜻 | 이 규칙이 **규제하는** 행위·대상 | 이 개념을 **구성하는** 행위·대상 |
   | 성격 | 규범적: ~해야 한다 / 할 수 있다 / 하면 안 된다 | 정의적: 이것은 ~하는 것이다 |
   | 답하는 질문 | "무엇을 해도 되는가?" | "이 개념은 무엇인가?" |
@@ -674,7 +740,7 @@ RETURN r, collect(DISTINCT p) AS purposes, collect(DISTINCT c) AS conditions,
 
   둘을 같은 이름으로 쓰면 "'작성'을 규제하는 규칙은?"이라는 질문에 규칙이 아닌 '통계작성' 개념이 섞여 나옵니다. Agent가 그것을 규칙으로 오해할 수 있습니다. 이름을 나누면 질문에 맞게 골라 쓸 수 있습니다.
 
-  - `MATCH (r:Rule)-[:ACTION]->(…)`: 그 행위를 규제하는 규칙만
+  - `MATCH (r:Rule)-[:ACTION]->(:RuleAction)-[:ACTION_TYPE]->(…)`: 그 행위를 규제하는 규칙만
   - `MATCH (c:Class)-[:HAS_ACTION]->(…)`: 그 행위가 들어간 개념만
 - **도입 시점:** "통계 관련 목적 전부"처럼 부분을 기준으로 하는 역량 질문이 생길 때 도입합니다. 그때 관계 표(4장)에 추가합니다.
 
@@ -696,14 +762,14 @@ RETURN r, collect(DISTINCT p) AS purposes, collect(DISTINCT c) AS conditions,
 (제공 :Action) ─ALLOWS_ROLE─▶ (수령자)      // 행위별 허용 역할 (PropBank frameset)
 ```
 
-- **장점:** 관계 타입을 닫아 둔 채로 역할을 늘릴 수 있습니다. 계층으로 일반 질의와 구체 질의를 모두 할 수 있습니다(OWL `subPropertyOf` 흉내). 허용 역할로 잘못 붙은 역할을 검증할 수 있습니다. Condition attribute와 같은 어휘로 합칠 수 있습니다.
+- **장점:** 관계 타입을 닫아 둔 채로 역할을 늘릴 수 있습니다. 계층으로 일반 질의와 구체 질의를 모두 할 수 있습니다(OWL `subPropertyOf` 흉내). 허용 역할로 잘못 붙은 역할을 검증할 수 있습니다. RuleCondition attribute와 같은 어휘로 합칠 수 있습니다.
 - **비용:** 쿼리에 역할 필터를 직접 써야 합니다. Browser 그림에서 잘 보이지 않습니다. 역할 어휘를 따로 관리해야 합니다.
 - **정하지 않은 것:** 어휘를 노드로 둘지 파일로 둘지, 초기 역할 목록, 관계 이름.
 - `SUBJECT`에는 role이 필요 없습니다. ACTION을 수범자가 직접 하는 행위로 잡으면 수범자가 곧 행위자입니다(5.2 예시 4).
 
 ### 의무의 내용과 기준
 
-"개인정보처리자는 수탁자가 개인정보를 안전하게 처리하는지 감독하여야 한다"에서 ACTION(감독)과 OBJECT(수탁자)만으로는 무엇을 기준으로 감독하는지가 사라집니다. 이것은 적용 조건이 아니라 의무의 내용이므로 Condition에도 맞지 않습니다.
+"개인정보처리자는 수탁자가 개인정보를 안전하게 처리하는지 감독하여야 한다"에서 ACTION(감독)과 OBJECT(수탁자)만으로는 무엇을 기준으로 감독하는지가 사라집니다. 이것은 적용 조건이 아니라 의무의 내용이므로 RuleCondition에도 맞지 않습니다.
 
 1. **항상:** `predicate_text`와 원문(근거층)에 남깁니다. 지금은 여기까지만 합니다.
 2. **기준이 다른 규칙이면:** 규칙끼리 연결합니다. 관계 이름 후보는 `ENSURES`입니다. 예: `R-xx(처리자 감독 의무) -[:ENSURES]-> R-yy(수탁자 안전조치 의무)`. 해당 조문은 원문 확인이 필요합니다.
@@ -760,12 +826,12 @@ R-xx (의무) ─SUBJECT→ 개인정보처리자 ─ACTION→ 감독 ─OBJECT�
 사건이 상태를 바꿉니다: 동의(사건) → 동의가 유효한 상태 → 철회(사건) → 동의가 없는 상태.
 
 - **Action과의 경계:** "철회"는 이미 `:Action`입니다. 사건 범주에는 행위자가 없거나 의도하지 않은 일(유출, 사고, 기간 만료)과, 법이 이름처럼 쓰는 행위의 발생(동의 철회)이 남습니다.
-- **Condition과의 경계:** 참/거짓으로 충분한 상태(동의 여부, 위탁 관계)는 Condition으로 둡니다(6.4).
+- **RuleCondition과의 경계:** 참/거짓으로 충분한 상태(동의 여부, 위탁 관계)는 RuleCondition으로 둡니다(6.4).
 
 **잠정 방향**
 1. 범주는 하나로 두고 `kind: 'event' | 'state'` 속성으로 구분합니다. 나중에 나누기는 쉽고 합치기는 어렵습니다.
 2. 판별은 법령 표현으로 합니다.
-3. 참/거짓 상태는 Condition으로 둡니다.
+3. 참/거짓 상태는 RuleCondition으로 둡니다.
 4. 범주 이름(`:State`, `:Event`, `:Situation`)과 최종 구분은 "시간" 항목과 함께 정합니다.
 
 **관계 상태 attribute:** '위탁 관계'처럼 두 당사자 사이의 상태는 단일 attribute 구조로는 정확히 표현되지 않습니다. 당분간은 SUBJECT와 OBJECT 사이의 관계로 해석하고, 다른 당사자 사이의 관계가 필요해지면 다시 검토합니다.

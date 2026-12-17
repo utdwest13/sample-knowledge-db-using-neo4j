@@ -29,15 +29,17 @@ Knowledge DB 설계 문서에 나오는 용어의 정의입니다. 새 용어가
 
 | 용어 | 정의 | 예 |
 |---|---|---|
-| 범주 레이블 | Class의 큰 종류. 계층이 아니며 5개로 고정 | `:Agent`(주체), `:Action`(행위), `:Purpose`(목적), `:Object`(정보·대상), `:State`(사건·상태, 미결정) |
+| 범주 레이블 | Class의 큰 종류. 계층이 아니며 공통 5개로 고정. 분야 프로파일이 더할 수 있음(임상: `:Observable`, `:Finding`, 임시) | `:Agent`(주체), `:Action`(행위), `:Purpose`(목적), `:Object`(정보·대상), `:State`(사건·상태, 미결정) |
 | Term | 개념을 부르는 **표현**. 이름은 Class가 아니라 Term에만 있음 | "개인정보처리자", "처리자" |
 | Term 유형 | preferred(대표 이름) / synonym(동의어) / abbreviation(약어) / hidden(오타·옛 명칭, 검색용) | |
 | display | 개념 노드의 표시용 이름. **원문 언어의 대표 Term**에서 자동 복사하며 원문 표기 그대로임. 번역한 이름은 Term으로 붙임. 직접 수정하지 않음 | 원문이 영어면 `Risk group`, 한국어 이름 "위험군"은 Term |
 | definition | 어떤 문서에도 정의가 없는 개념에만 쓰는 짧은 설명 | |
 | Rule | 규칙 문장 하나를 노드로 만든 것 | R-0043 제3자 제공 금지 |
-| modality | 규칙의 강도. 값 목록은 분야 프로파일이 정함 | 법령: 의무, 금지, 허용 … |
+| modality | 규칙의 강도. 값 목록은 분야 프로파일이 정함 | 법령: 의무, 금지, 허용 … / 임상: 강한 권고, 조건부 권고, 금기, 미지정 … |
 | predicate_text | 원문의 술어 그대로 | "처리할 수 있다" |
 | RuleAction | 규칙의 **행위 하나.** 원문 문구(`display`)를 가지고, 행위 유형(`ACTION_TYPE`)과 대상(`OBJECT`) Class를 가리킴. 행위가 하나뿐이어도 거침. 규칙에 속하므로 규칙을 지우면 함께 사라짐 (**행위 항목**). 사전에 있는 Action 개념(**행위 유형**)과 구분 | '가명정보를 처리' → 처리 + 가명정보 |
+| DecisionTable (임상) | 결정표 한 장. 행 하나가 Rule 하나이고 `PART_OF`로 연결. 적용 방식(`hit_policy`)을 가짐 | TB.E4.7.DT |
+| `:Observable` / `:Finding` (임상, 임시) | Class의 임상 범주. **확인하는 항목**과 **값**. 어느 쪽인지는 `ATTRIBUTE` / `VALUE` 관계가 정함 | Risk group / Contacts |
 | RuleCondition | 규칙이 **언제 적용되는지.** attribute(무엇이) / operator(어떤 비교로) / value(어떤 값) | {보유 기간, <=, P1Y} |
 | Source | 근거 문서와 그 안의 위치 | 법 > 조 > 항 > 호 |
 | text_status | 출처 원문의 상태. 확인됨 / 미확인 / 미수집 | |
@@ -57,6 +59,8 @@ Knowledge DB 설계 문서에 나오는 용어의 정의입니다. 새 용어가
 | PARTY {role} (미결정) | 대상 외에 행위에 관여하는 다른 당사자 (수령자, 수탁자 등) |
 | PURPOSE | 행위의 목적 |
 | CONDITION | Rule → RuleCondition 연결 |
+| ATTRIBUTE (임상) | RuleCondition → Class. 조건이 **무엇을 보는지** |
+| HAS_OPTION (임상) | 항목 Class → 값 Class. 그 항목이 가질 수 있는 선택지 |
 | VALUE | 조건의 비교 값이 개념일 때 그 Class를 가리킴 |
 | EXCEPTION_TO | A 규칙이 적용되면 B 규칙은 적용되지 않음 |
 | DERIVED_FROM | 규칙의 근거 출처 |
@@ -80,6 +84,12 @@ Knowledge DB 설계 문서에 나오는 용어의 정의입니다. 새 용어가
 | 사건 / 상태 | 사건은 시점(유출, 동의), 상태는 기간(위탁 관계 유지 중) |
 | 기본값 추론 | 상위 개념의 규칙·사실을 하위 개념이 물려받되, 하위 개념에 따로 기록된 것이 있으면 그것을 우선하는 추론. 상속은 이 방식으로 다룸 |
 | 평가기 | RuleCondition을 상황 값과 비교하는 코드 |
+| 근거 확실성 (임상) | 권고를 뒷받침하는 근거가 얼마나 확실한지. Rule의 `evidence_certainty`. modality(강도)와 따로 둠 |
+| 출력 유형 (임상) | 규칙이 적용될 때 **시스템이 하는 일**의 종류. Rule의 `output_type`. modality가 아님 |
+| 3값 평가 | 조건을 참 / 거짓 / 모름으로 평가하는 것. 값이 없으면 모름이고 규칙은 "정보 부족" |
+| 적용 방식 (hit policy) | 결정표에서 여러 행이 맞을 때의 처리. "처음 맞는 행"(First)이면 행 순서가 뜻을 가짐. "맞는 행 모두, 행 순서대로"(Rule order)도 있음 |
+| 값 지정 | 규칙이 항목의 값을 정하는 행위. `ACTION_TYPE`이 `Set`인 RuleAction |
+| 파생 항목 | 입력받지 않고 규칙이나 계산으로 값이 정해지는 항목 (`derived`). 점수 등 |
 | 역할 어휘 (미결정) | PARTY의 role과 RuleCondition의 attribute에 쓸 이름 목록. 계층을 가짐 |
 | 검증 네 층 | 구조 검증, 원문 대조, 의미 검토, 기능 검증 |
 

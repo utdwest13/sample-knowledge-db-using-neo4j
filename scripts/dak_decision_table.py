@@ -10,10 +10,14 @@
     python scripts/dak_decision_table.py eval --table TB.E4.7.DT --case '{"Age": 0.5, ...}'
     python scripts/dak_decision_table.py eval --table TB.E4.7.DT --cases data/tb_dak/cases.json
     python scripts/dak_decision_table.py load --table TB.E4.7.DT --reset  # Neo4j 필요
+    python scripts/dak_decision_table.py convert --table all       # 결정표 전체
+    python scripts/dak_decision_table.py load --table all --reset  # 변환한 표 전체
 
 모델:
     (:Rule)-[:PART_OF]->(:DecisionTable)-[:DERIVED_FROM]->(:Source)
     (:Rule)-[:CONDITION]->(:RuleCondition {operator, value, unit})-[:ATTRIBUTE]->(:Class:Observable)
+    범위 비교(12 'year' > "Age" ≥ 2 'year')는 RuleCondition 둘로 나눈다. 계산식 조건(Today () - "X" < n)은
+    RuleCondition에 transform: 'years_since'를 두는 임시 방식이다.
     (:RuleCondition)-[:VALUE]->(:Class:Finding)             비교 값이 개념(선택지)일 때
     (:Class:Observable)-[:HAS_OPTION]->(:Class:Finding)-[:SAME_AS]->(:ExternalConcept)
     질문(무엇을 확인하나)과 값은 모두 :Class이고, 범주 레이블(:Observable / :Finding)로만 나눈다.
@@ -34,9 +38,12 @@ display는 원문 표기 그대로다. RuleCondition의 display는 적재할 때
 """
 
 import argparse
+import difflib
 import json
 import re
 import warnings
+from collections import Counter
+from datetime import date
 from pathlib import Path
 
 DATA_DIR = Path(__file__).resolve().parent.parent / "data" / "tb_dak"
@@ -51,8 +58,10 @@ DEFAULTS_JSON = DATA_DIR / "defaults_when_missing.json"  # {"요소 label": 기�
 OUTPUT_COLUMNS = {"Output type", "Action", "Guidance", "Annotations", "Reference(s)"}
 OPERATORS = {"=": "=", "!=": "!=", "<": "<", ">": ">", "≥": ">=", "≤": "<=", ">=": ">=", "<=": "<="}
 
-# 출력 종류(FHIR 리소스 이름)를 임상 프로파일의 modality 초안 값으로 옮긴다.
-MODALITY_DRAFT = {"PlanDefinition": "판정", "ActivityDefinition": "안내", "CommunicationRequest": "알림"}
+# modality(권고의 방향과 강도)는 결정표에 없다. 강도와 근거 확실성은 각 행의 Reference가 가리키는
+# 가이드라인 원문에서 확인해 채워야 하므로, 확인 전에는 "미지정"으로 둔다 (docs/profiles/clinical.md).
+# 시스템이 하는 일(Output type: PlanDefinition, MedicationRequest 등)은 modality가 아니라 output_type에 둔다.
+MODALITY_UNSPECIFIED = "미지정"
 
 
 def norm(text):
@@ -72,7 +81,7 @@ def load_sheet(path, title_part):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         wb = openpyxl.load_workbook(path)
-    ws = next(s for s in wb if title_part in s.title)
+    ws = next(s for s in wb if s.title.split()[0] == title_part)
     # 병합된 칸은 맨 위 칸의 값을 아래 칸이 물려받는다.
     for rng in list(ws.merged_cells.ranges):
         value = ws.cell(rng.min_row, rng.min_col).value
@@ -84,46 +93,122 @@ def load_sheet(path, title_part):
 
 
 def split_and(expr):
-    """괄호 밖의 ' and '로 나눈다."""
-    parts, depth, buf = [], 0, ""
-    tokens = re.split(r"(\(|\)|\s+and\s+)", expr)
-    for tok in tokens:
-        if tok == "(":
+    """따옴표와 괄호 밖의 ' and '로 나눈다. 이름이나 값 안의 and("Signs and symptoms of")는 나누지 않는다."""
+    parts, depth, quote, buf, i = [], 0, None, "", 0
+    while i < len(expr):
+        ch = expr[i]
+        if quote:
+            # 닫는 따옴표. 원문에 '…"처럼 짝이 안 맞는 곳이 있어, 다른 따옴표라도 뒤가 식의 끝이거나
+            # 닫는 괄호, and/or이면 닫힌 것으로 본다
+            if ch == quote or (ch in "'\"" and re.match(r"\s*($|\)|\s(and|or)\s)", expr[i + 1:], flags=re.I)):
+                quote = None
+        elif ch in "'\"":
+            quote = ch
+        elif ch == "(":
             depth += 1
-        elif tok == ")":
-            depth -= 1
-        if depth == 0 and re.fullmatch(r"\s+and\s+", tok or "", flags=re.I):
-            parts.append(buf)
-            buf = ""
-        else:
-            buf += tok or ""
+        elif ch == ")":
+            depth = max(0, depth - 1)
+        elif depth == 0:
+            m = re.match(r"\s+and\s+", expr[i:], flags=re.I)
+            if m:
+                parts.append(buf)
+                buf, i = "", i + m.end()
+                continue
+        buf += ch
+        i += 1
     parts.append(buf)
     return [p.strip() for p in parts if p.strip()]
 
 
-def parse_condition(expr):
-    """조건식 하나를 {attribute, operator, value, unit}로 바꾼다."""
+FLIP = {"<": ">", ">": "<", "<=": ">=", ">=": "<=", "=": "=", "!=": "!="}
+OP = r"(!=|=|≥|≤|>=|<=|<|>)"
+QUANTITY = r"([\d.]+)(?:\s*'([^']+)')?"
+
+
+def parse_value(rhs):
+    """비교 값 하나: 수(단위가 있을 수 있음), 참/거짓, 그 밖에는 문자열."""
+    rhs = rhs.strip()
+    q = re.fullmatch(QUANTITY, rhs)
+    if q:
+        return {"value": float(q[1]), **({"unit": q[2]} if q[2] else {})}
+    if rhs.upper() in ("TRUE", "FALSE"):
+        return {"value": rhs.upper() == "TRUE"}
+    return {"value": rhs.strip("'\"")}
+
+
+def parse_condition(expr, notes=None):
+    """조건식 하나를 조건 목록 [{attribute, operator, value, unit}]으로 바꾼다.
+
+    범위 비교(12 'year' > "Age" ≥ 2 'year')는 조건 둘이 된다. 원문의 표기 흔들림(괄호·따옴표 짝)은
+    받아들이되 notes에 남긴다.
+    """
+    notes = notes if notes is not None else []
     e = norm(expr)
+    # 식 전체를 감싼 괄호. 원문에 닫는 괄호가 빠진 곳도 있다
+    if e.startswith("(") and not re.match(r"\(\s*\)", e):
+        if not e.endswith(")"):
+            notes.append(f"닫는 괄호가 없는 조건식 {expr!r}")
+        e = e[1:].rstrip(")").strip()
     m = re.fullmatch(r'not \(\s*"([^"]+)" in "([^"]+)"\s*\)', e, flags=re.I)
     if m:
-        return {"attribute": m[1], "operator": "not_in", "value": [norm(v) for v in m[2].split(",")]}
-    m = re.fullmatch(r'"([^"]+)" (not in|in) "([^"]+)"', e, flags=re.I)
+        return [{"attribute": m[1], "operator": "not_in", "value": m[2]}]
+    # 목록: "X" in "a, b" 가 기본. 'a, b' / (a, b) / 'a, b" 도 원문에 있다
+    m = re.fullmatch(r'"([^"]+)" (not in|in) ([\'"(])(.+?)[\'")]', e, flags=re.I)
     if m:
-        op = "not_in" if m[2].lower() == "not in" else "in"
-        return {"attribute": m[1], "operator": op, "value": [norm(v) for v in m[3].split(",")]}
+        if m[3] != '"' or not e.endswith('"'):
+            notes.append(f"목록 표기가 표준(\"a, b\")과 다른 조건식 {expr!r}")
+        return [{"attribute": m[1], "operator": "not_in" if m[2].lower() == "not in" else "in", "value": m[4]}]
     m = re.fullmatch(r'"([^"]+)" IS (NOT )?NULL', e, flags=re.I)
     if m:
-        return {"attribute": m[1], "operator": "is_not_null" if m[2] else "is_null", "value": None}
-    m = re.fullmatch(r'"([^"]+)"\s*(!=|=|≥|≤|>=|<=|<|>)\s*(.+)', e)
+        return [{"attribute": m[1], "operator": "is_not_null" if m[2] else "is_null", "value": None}]
+    # 계산식: Today () - "X" < n. X(연도)로부터 지난 햇수를 비교한다
+    m = re.fullmatch(rf'Today\s*\(\s*\)\s*-\s*"([^"]+)"\s*{OP}\s*{QUANTITY}', e, flags=re.I)
     if m:
-        attribute, op, rhs = m[1], OPERATORS[m[2]], m[3].strip()
-        q = re.fullmatch(r"([\d.]+)\s*'([^']+)'", rhs)
-        if q:
-            return {"attribute": attribute, "operator": op, "value": float(q[1]), "unit": q[2]}
-        if rhs.upper() in ("TRUE", "FALSE"):
-            return {"attribute": attribute, "operator": op, "value": rhs.upper() == "TRUE"}
-        return {"attribute": attribute, "operator": op, "value": rhs.strip("'\"")}
+        return [{"attribute": m[1], "operator": OPERATORS[m[2]], "value": float(m[3]), "unit": m[4] or "year",
+                 "transform": "years_since"}]
+    # 범위: a OP "X" OP b
+    m = re.fullmatch(rf'{QUANTITY}\s*{OP}\s*"([^"]+)"\s*{OP}\s*{QUANTITY}', e)
+    if m:
+        return [{"attribute": m[4], "operator": FLIP[OPERATORS[m[3]]], **parse_value(m[1] + (f" '{m[2]}'" if m[2] else ""))},
+                {"attribute": m[4], "operator": OPERATORS[m[5]], **parse_value(m[6] + (f" '{m[7]}'" if m[7] else ""))}]
+    # 값이 왼쪽: a OP "X"
+    m = re.fullmatch(rf'{QUANTITY}\s*{OP}\s*"([^"]+)"', e)
+    if m:
+        return [{"attribute": m[4], "operator": FLIP[OPERATORS[m[3]]], **parse_value(m[1] + (f" '{m[2]}'" if m[2] else ""))}]
+    m = re.fullmatch(rf'"([^"]+)"\s*{OP}\s*(.+)', e)
+    if m:
+        return [{"attribute": m[1], "operator": OPERATORS[m[2]], **parse_value(m[3])}]
+    # 요소 이름의 닫는 따옴표가 빠진 원문: "X = 'v'
+    m = re.fullmatch(rf'"([^"=<>!≥≤]+?)\s*{OP}\s*(.+)', e)
+    if m:
+        notes.append(f"요소 이름의 닫는 따옴표가 없는 조건식 {expr!r}")
+        return [{"attribute": m[1], "operator": OPERATORS[m[2]], **parse_value(m[3])}]
     raise ValueError(f"해석하지 못한 조건식: {expr!r}")
+
+
+def match_key(text):
+    """이름·선택지를 견줄 때 쓰는 키: 대소문자, 공백, 줄표 종류(– — -)의 차이를 무시한다."""
+    return re.sub("[\u2010-\u2015\u2212]", "-", key(text))
+
+
+def match_options(raw, options):
+    """목록 값 문자열을 선택지로 나눈다. 선택지 label에 쉼표가 들어 있을 수 있어, 쉼표로 자른 조각을
+    선택지와 맞을 때까지 이어 붙인다. 돌려주는 것: [(원문 조각, 선택지 또는 None)]"""
+    pieces = [norm(p) for p in raw.split(",")] if isinstance(raw, str) else [norm(p) for p in raw]
+    if isinstance(raw, str) and match_key(raw) in options:
+        return [(norm(raw), options[match_key(raw)])]
+    found, i = [], 0
+    while i < len(pieces):
+        for j in range(len(pieces), i, -1):
+            joined = ", ".join(pieces[i:j])
+            if match_key(joined) in options:
+                found.append((joined, options[match_key(joined)]))
+                i = j
+                break
+        else:
+            found.append((pieces[i], None))
+            i += 1
+    return found
 
 
 def slug(text):
@@ -152,7 +237,7 @@ def parse_rule_actions(action, rule_id, dictionary, parts, element):
             raw = m[2].strip()
             value = raw.upper() == "TRUE" if raw.upper() in ("TRUE", "FALSE") else raw
             if isinstance(value, str):
-                option = {key(o["label"]): o for o in de.get("options", [])}.get(key(value))
+                option = {match_key(o["label"]): o for o in de.get("options", [])}.get(match_key(value))
                 if option:
                     step["value_id"], value = option["id"], option["label"]
             step["action"] = dict(SET_ACTION)
@@ -161,7 +246,7 @@ def parse_rule_actions(action, rule_id, dictionary, parts, element):
             step["value"] = value
         elif split:
             step["action"] = {"id": f"TB.ACT.{slug(split['action'])}", "display": split["action"]}
-            de = dictionary.get(key(split["object"]))
+            de = dictionary.get(match_key(split["object"]))
             step["object"] = ({"id": de["id"], "display": de["label"], "kind": "Observable",
                                "definition": de.get("definition"), "data_type": de.get("data_type")} if de else
                               {"id": f"TB.OBJ.{slug(split['object'])}", "display": split["object"], "kind": "Object",
@@ -202,8 +287,19 @@ def load_dictionary():
                 continue
             current = {**item, "data_type": get(r, "Data type"), "multiple": choice == "Select all that apply",
                        "calculation": get(r, "Calculation"), "required": get(r, "Required"), "options": []}
-            elements.setdefault(key(label), current)
+            elements.setdefault(match_key(label), current)
     return elements
+
+
+def decision_sheets():
+    """원본 엑셀에서 결정표 시트의 이름(첫 낱말)을 모은다. 일정표(.S)는 형식이 달라 뺀다."""
+    import openpyxl
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        wb = openpyxl.load_workbook(LOGIC_XLSX, read_only=True)
+    names = [ws.title.split()[0] for ws in wb if ws.title.startswith("TB.")]
+    return [n for n in names if not n.endswith(".S")]
 
 
 def convert(table_id):
@@ -211,29 +307,47 @@ def convert(table_id):
     meta, header_at = {}, None
     for i, r in enumerate(rows):
         first = norm(r[0]) if r[0] else ""
-        if first in ("Decision ID", "Business rule", "Trigger", "Hit policy indicator"):
-            meta[first] = norm(r[1])
+        names = {"decision id": "Decision ID", "business rule": "Business rule", "trigger": "Trigger",
+                 "hit policy indicator": "Hit policy indicator"}  # 원문에 대소문자가 다른 표가 있다
+        if key(first) in names:
+            meta[names[key(first)]] = norm(r[1])
         if "Output type" in [norm(c) for c in r if c]:
             header_at = i
             break
+    if header_at is None:
+        raise ValueError(f"{table_id}: 'Output type' 열이 없습니다. 결정표 형식이 아닙니다 (일정표 등).")
     header = [norm(c) if c else "" for c in rows[header_at]]
+    decision_id = meta.get("Decision ID", table_id)
     dictionary = load_dictionary()
     defaults = {key(k): v for k, v in json.loads(DEFAULTS_JSON.read_text()).items()} if DEFAULTS_JSON.exists() else {}
     notes, rules, used = [], [], {}
+    if decision_id != table_id:
+        notes.append(f"{table_id}: 시트 이름과 Decision ID가 다름 → {decision_id!r}를 표의 ID로 씀")
     parts = json.loads(ACTION_PARTS_JSON.read_text()) if ACTION_PARTS_JSON.exists() else {}
 
     def element(name, rule_id):
-        found = dictionary.get(key(name))
+        """요소 이름을 데이터 사전에서 찾는다. 표기가 조금 다르면 가장 가까운 요소로 잇고, 없으면
+        사전에 없는 임시 요소를 세운다. 어느 쪽이든 변환 메모에 남긴다."""
+        found = dictionary.get(match_key(name))
         if not found:
-            raise ValueError(f"{rule_id}: 데이터 사전에 없는 요소 이름 {name!r}")
-        if found["label"] != norm(name):
+            close = difflib.get_close_matches(match_key(name), dictionary.keys(), n=1, cutoff=0.75)
+            if close:
+                found = dictionary[close[0]]
+                notes.append(f"{rule_id}: 사전에 없는 요소 이름 {norm(name)!r} → 가장 가까운 {found['label']!r}로 연결")
+            else:
+                found = dictionary[match_key(name)] = {
+                    "id": f"TB.X.DE.{slug(name)}", "label": norm(name), "definition": None, "sheet": None,
+                    "data_type": None, "multiple": False, "calculation": None, "required": None, "options": [],
+                    "not_in_dictionary": True}
+                notes.append(f"{rule_id}: 사전에 없는 요소 이름 {norm(name)!r} → 임시 요소로 등록")
+        elif found["label"] != norm(name):
             notes.append(f"{rule_id}: 요소 이름 표기가 사전과 다름 {name!r} → {found['label']!r}")
         used[found["id"]] = found
         return found
 
     for r in rows[header_at + 1:]:
         rule_id = norm(r[0]) if r[0] else ""
-        if not rule_id.startswith(table_id):
+        if not rule_id.startswith(decision_id):
             continue
         cells = dict(zip(header, r))
         conditions = []
@@ -242,19 +356,34 @@ def convert(table_id):
             if column in OUTPUT_COLUMNS or cell is None or norm(cell) in ("-", ""):
                 continue
             for part in split_and(norm(cell)):
-                c = parse_condition(part)
-                de = element(c.pop("attribute"), rule_id)
-                options = {key(o["label"]): o for o in de["options"]}
-                value_ids = None
-                if options and isinstance(c["value"], (list, str)):
-                    values = c["value"] if isinstance(c["value"], list) else [c["value"]]
-                    for v in values:
-                        if key(v) not in options:
-                            raise ValueError(f"{rule_id}: {de['label']!r}의 선택지에 없는 값 {v!r}")
-                    value_ids = [options[key(v)]["id"] for v in values]
-                    c["value"] = [options[key(v)]["label"] for v in values]
-                conditions.append({"attribute_id": de["id"], "attribute": de["label"], **c,
-                                   "value_ids": value_ids, "source_text": part})
+                part_notes = []
+                parsed = parse_condition(part, part_notes)
+                notes.extend(f"{rule_id}: {n}" for n in part_notes)
+                for c in parsed:
+                    de = element(c.pop("attribute"), rule_id)
+                    options = {match_key(o["label"]): o for o in de["options"]}
+                    value_ids = None
+                    if isinstance(c["value"], str) and options:
+                        matched = []
+                        for text, option in match_options(c["value"], options):
+                            if option is None:
+                                # 사전의 선택지 목록에 없는 값: 임시 선택지로 세우고 메모에 남긴다
+                                option = {"id": f"{de['id']}.X.{slug(text)}", "label": text, "definition": None,
+                                          "not_in_dictionary": True}
+                                de["options"].append(option)
+                                options[match_key(text)] = option
+                                notes.append(f"{rule_id}: {de['label']!r}의 선택지에 없는 값 {text!r} → 임시 선택지로 등록")
+                            matched.append(option)
+                        value_ids = [o["id"] for o in matched]
+                        c["value"] = [o["label"] for o in matched]
+                    elif isinstance(c["value"], str):
+                        # 선택지가 정의되지 않은 요소를 글자 값과 비교: 글자 그대로 둔다
+                        if c["operator"] in ("in", "not_in"):
+                            c["value"] = [norm(v) for v in c["value"].split(",")]
+                        notes.append(f"{rule_id}: {de['label']!r}(자료형 {de['data_type']})에 선택지가 없는데 "
+                                     f"글자 값 {c['value']!r}과 비교")
+                    conditions.append({"attribute_id": de["id"], "attribute": de["label"], **c,
+                                       "value_ids": value_ids, "source_text": part})
         action = str(cells.get("Action") or "")
         actions = parse_rule_actions(action, rule_id, dictionary, parts, element)
         # 평가기가 쓰는 보기. 그래프에는 RuleAction만 들어간다
@@ -263,7 +392,7 @@ def convert(table_id):
         output_type = norm(cells.get("Output type") or "")
         rules.append({
             "id": rule_id, "order": len(rules) + 1,
-            "modality": MODALITY_DRAFT.get(output_type), "output_type": output_type,
+            "modality": MODALITY_UNSPECIFIED, "evidence_certainty": None, "output_type": output_type,
             "conditions": conditions, "sets": sets, "actions": actions,
             "action_text": norm(action),
             "guidance": norm(cells.get("Guidance") or ""), "annotations": str(cells.get("Annotations") or "").strip(),
@@ -283,22 +412,24 @@ def convert(table_id):
         for item in rule["conditions"] + rule["sets"]:
             item["attribute"] = used[item["attribute_id"]]["display"]
     table = {
-        "id": meta.get("Decision ID", table_id), "business_rule": meta.get("Business rule"),
+        "id": decision_id, "sheet": table_id, "business_rule": meta.get("Business rule"),
         "trigger": meta.get("Trigger"), "hit_policy": meta.get("Hit policy indicator", "").lower(),
         "source_id": SOURCE_ID, "rules": rules, "data_elements": list(used.values()), "conversion_notes": notes,
     }
-    out = DATA_DIR / f"{table_id}.json"
+    out = DATA_DIR / f"{decision_id}.json"
     out.write_text(json.dumps(table, ensure_ascii=False, indent=2))
     print(f"{table['id']}: 규칙 {len(rules)}개, 조건 {sum(len(r['conditions']) for r in rules)}개, "
           f"데이터 요소 {len(used)}개 → {out}")
-    for n in sorted(set(re.sub(r"^\S+: ", "", n) for n in notes)):
-        print("  주의:", n)
+    counts = Counter(re.sub(r"^\S+: ", "", n) for n in notes)
+    for n, count in sorted(counts.items()):
+        print(f"  주의: {n}" + (f" (규칙 {count}개)" if count > 1 else ""))
     return table
 
 
 # ---------------------------------------------------------------- eval
 
 UNKNOWN = None
+YEARS_PER_UNIT = {"month": 1 / 12, "week": 7 / 365.25, "day": 1 / 365.25}
 
 
 def normalize_case(table, case):
@@ -349,6 +480,13 @@ def test(condition, case):
         hit = bool(set(actual) & set(condition["value_ids"]))
         return hit if op in ("in", "=") else not hit
     expected = condition["value"]
+    if condition.get("transform") == "years_since":  # Today() - X: X(연도)로부터 지난 햇수. 결과가 평가하는 날에 따라 달라진다
+        actual = date.today().year - actual
+    elif condition.get("unit") in YEARS_PER_UNIT:  # 기간은 년으로 맞춘다 (상황 값의 Age는 년)
+        expected = expected * YEARS_PER_UNIT[condition["unit"]]
+    if op in ("in", "not_in"):  # 선택지가 없는 요소를 글자 목록과 비교
+        hit = bool(set(actual if isinstance(actual, list) else [actual]) & set(expected))
+        return hit if op == "in" else not hit
     return {"=": actual == expected, "!=": actual != expected, "<": actual < expected, ">": actual > expected,
             "<=": actual <= expected, ">=": actual >= expected}[op]
 
@@ -381,7 +519,7 @@ def evaluate(table, case):
         result = {"status": "정보 부족" if missing else "해당 없음", "missing": missing, "pending_rules": pending}
     else:
         result = {"status": "적용", "missing": missing if not first else [],
-                  "rules": [{k: r[k] for k in ("id", "modality", "sets", "actions", "action_text", "guidance")} for r in hits]}
+                  "rules": [{k: r[k] for k in ("id", "modality", "output_type", "sets", "actions", "action_text", "guidance")} for r in hits]}
     if assumed:
         result["assumed"] = assumed
     return result
@@ -398,7 +536,8 @@ def table_from_graph(table_id):
       OPTIONAL MATCH (c)-[:VALUE]->(v:Class)
       WITH c, d, collect(v.id) AS value_ids
       RETURN collect(CASE WHEN c IS NULL THEN null ELSE
-        {attribute_id: d.id, operator: c.operator, value: c.value, value_ids: value_ids} END) AS conditions
+        {attribute_id: d.id, operator: c.operator, value: c.value, unit: c.unit, transform: c.transform,
+         value_ids: value_ids} END) AS conditions
     }
     CALL (r) {
       OPTIONAL MATCH (r)-[x:ACTION]->(a:RuleAction)-[:ACTION_TYPE]->(:Action {id:$set_id})
@@ -416,7 +555,7 @@ def table_from_graph(table_id):
       RETURN collect(CASE WHEN st IS NULL THEN null ELSE
         {id: st.id, display: st.display, action: a.display, object: o.display} END) AS actions
     }
-    RETURN t.hit_policy AS hit_policy, r {.id, .order, .modality, .action_text, .guidance} AS rule, conditions, sets, actions
+    RETURN t.hit_policy AS hit_policy, r {.id, .order, .modality, .output_type, .action_text, .guidance} AS rule, conditions, sets, actions
     ORDER BY r.order
     """
     elements_query = """
@@ -457,7 +596,7 @@ LOAD_QUERIES = [
     MERGE (d:Class {id:de.id})
       SET d:Observable, d.status = '초안', d.display = de.display, d.definition = de.definition, d.data_type = de.data_type, d.multiple = de.multiple,
           d.calculation = de.calculation, d.derived = de.derived,
-          d.default_when_missing = de.default_when_missing, d.example = $tag
+          d.default_when_missing = de.default_when_missing, d.not_in_dictionary = de.not_in_dictionary, d.example = $tag
       REMOVE d.label
     WITH d, de
     UNWIND range(0, size(de.terms) - 1) AS i
@@ -471,7 +610,8 @@ LOAD_QUERIES = [
     UNWIND $options AS opt
     MATCH (d:Observable {id:opt.de_id})
     MERGE (c:Class {id:opt.id})
-      SET c:Finding, c.display = opt.label, c.definition = opt.definition, c.status = '초안', c.example = $tag
+      SET c:Finding, c.display = opt.label, c.definition = opt.definition, c.status = '초안',
+          c.not_in_dictionary = opt.not_in_dictionary, c.example = $tag
     MERGE (d)-[:HAS_OPTION]->(c)
     MERGE (t:Term {id:'T-' + opt.id})
       SET t.text = opt.label, t.lang = 'en', t.type = 'preferred', t.example = $tag
@@ -486,8 +626,9 @@ LOAD_QUERIES = [
     MATCH (t:DecisionTable {id:$table.id})
     UNWIND $table.rules AS rule
     MERGE (r:Rule {id:rule.id})
-      SET r.order = rule.order, r.modality = rule.modality, r.output_type = rule.output_type,
+      SET r.order = rule.order, r.modality = rule.modality, r.evidence_certainty = rule.evidence_certainty, r.output_type = rule.output_type,
           r.action_text = rule.action_text, r.guidance = rule.guidance, r.annotations = rule.annotations,
+          r.reference = rule.reference,
           r.text = rule.guidance, r.status = rule.status, r.example = $tag
     MERGE (r)-[:PART_OF]->(t)
     """,
@@ -496,7 +637,7 @@ LOAD_QUERIES = [
     UNWIND $conditions AS c
     MATCH (r:Rule {id:c.rule_id}), (d:Observable {id:c.attribute_id})
     MERGE (cn:RuleCondition {id:c.id})
-      SET cn.operator = c.operator, cn.value = c.value, cn.unit = c.unit,
+      SET cn.operator = c.operator, cn.value = c.value, cn.unit = c.unit, cn.transform = c.transform,
           cn.source_text = c.source_text, cn.example = $tag
     MERGE (r)-[:CONDITION]->(cn)
     MERGE (cn)-[:ATTRIBUTE]->(d)
@@ -517,7 +658,8 @@ LOAD_QUERIES = [
     WITH cn, d, collect(v.display) AS vs
     SET cn.display = d.display + ' ' + cn.operator + CASE
       WHEN size(vs) > 0 THEN ' ' + reduce(acc = head(vs), x IN tail(vs) | acc + ', ' + x)
-      WHEN cn.value IS NOT NULL THEN ' ' + toString(cn.value) + coalesce(' ' + cn.unit, '')
+      WHEN cn.value IS NOT NULL THEN ' ' + toString(cn.value) + coalesce(' ' + cn.unit, '') +
+        CASE WHEN cn.transform IS NULL THEN '' ELSE ' (' + cn.transform + ')' END
       ELSE '' END
     """,
     # 출력
@@ -589,6 +731,8 @@ def load(table_id, reset):
     from snomed_common import get_driver
 
     table = json.loads((DATA_DIR / f"{table_id}.json").read_text())
+    for de in table["data_elements"]:
+        de.setdefault("not_in_dictionary", None)
     conditions, options = [], []
     for rule in table["rules"]:
         for i, c in enumerate(rule["conditions"], 1):
@@ -596,11 +740,14 @@ def load(table_id, reset):
             conditions.append({"rule_id": rule["id"], "id": f"{rule['id']}.C{i}", "attribute_id": c["attribute_id"],
                                "operator": c["operator"], "value": None if coded else as_number(c.get("value")),
                                "value_ids": c.get("value_ids") or [], "unit": c.get("unit"),
+                               "transform": c.get("transform"),
                                "source_text": c["source_text"]})
     for de in table["data_elements"]:
         for o in de["options"]:
             snomed = (o.get("snomed") or "").strip()
-            options.append({**o, "de_id": de["id"], "snomed": snomed if snomed.isdigit() else None})
+            options.append({"definition": None, "snomed_display": None, "snomed_relationship": None,
+                            "not_in_dictionary": None, **o, "de_id": de["id"],
+                            "snomed": snomed if snomed.isdigit() else None})
     steps = [{"rule_id": rule["id"], "id": st["id"], "order": st["order"], "display": st["display"],
               "action_id": (st["action"] or {}).get("id"), "action_display": (st["action"] or {}).get("display"),
               "object_id": (st["object"] or {}).get("id"), "object_display": (st["object"] or {}).get("display"),
@@ -608,6 +755,7 @@ def load(table_id, reset):
               "object_data_type": (st["object"] or {}).get("data_type"),
               "value": None if st.get("value_id") else as_number(st.get("value")), "value_id": st.get("value_id")}
              for rule in table["rules"] for st in rule["actions"]]
+    failures = []
     with get_driver() as driver, driver.session() as session:
         if reset:
             session.run("MATCH (n {example:$tag}) DETACH DELETE n", tag=EXAMPLE_TAG)
@@ -621,9 +769,10 @@ def load(table_id, reset):
         for name, query in CHECK_QUERIES.items():
             bad = session.run(query, id=table_id, set_id=SET_ACTION["id"]).single()["ids"]
             if bad:
-                raise SystemExit(f"검증 실패: {name} {bad}")
+                failures.append(f"{table_id}: {name} {len(bad)}건 {bad[:5]}")
     print(f"{table_id}: 규칙 {len(table['rules'])}개, 조건 {len(conditions)}개 적재. "
           f"삭제: MATCH (n {{example:'{EXAMPLE_TAG}'}}) DETACH DELETE n")
+    return failures
 
 
 # ---------------------------------------------------------------- main
@@ -632,7 +781,7 @@ def load(table_id, reset):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["convert", "load", "eval"])
-    parser.add_argument("--table", default="TB.E4.7.DT")
+    parser.add_argument("--table", default="TB.E4.7.DT", help="표 ID. convert와 load는 all도 받는다")
     parser.add_argument("--case", help="상황 값 JSON (데이터 요소 label 또는 ID: 값)")
     parser.add_argument("--cases", help="상황 목록 JSON 파일 [{name, case, expect}]")
     parser.add_argument("--from-graph", action="store_true", help="JSON 대신 Neo4j에서 규칙을 읽어 평가")
@@ -640,9 +789,22 @@ def main():
     args = parser.parse_args()
 
     if args.command == "convert":
-        convert(args.table)
+        failed = []
+        for sheet in (decision_sheets() if args.table == "all" else [args.table]):
+            try:
+                convert(sheet)
+            except ValueError as error:
+                failed.append(sheet)
+                print(f"{sheet}: 변환 실패 - {error}")
+        if failed:
+            raise SystemExit(f"변환하지 못한 표: {failed}")
     elif args.command == "load":
-        load(args.table, args.reset)
+        tables = sorted(f.stem for f in DATA_DIR.glob("TB.*.DT.json")) if args.table == "all" else [args.table]
+        failures = []
+        for i, table_id in enumerate(tables):  # 표 전체를 넣은 뒤 검증 결과를 한꺼번에 알린다
+            failures += load(table_id, args.reset and i == 0)
+        if failures:
+            raise SystemExit("검증 실패:\n  " + "\n  ".join(failures))
     else:
         table = table_from_graph(args.table) if args.from_graph else json.loads((DATA_DIR / f"{args.table}.json").read_text())
         if args.cases:

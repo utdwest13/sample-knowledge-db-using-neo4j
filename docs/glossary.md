@@ -37,10 +37,11 @@ Knowledge DB 설계 문서에 나오는 용어의 정의입니다. 새 용어가
 | Rule | 규칙 문장 하나를 노드로 만든 것 | R-0043 제3자 제공 금지 |
 | modality | 규칙의 강도. 값 목록은 분야 프로파일이 정함 | 법령: 의무, 금지, 허용 … / 임상: 강한 권고, 조건부 권고, 금기, 미지정 … |
 | predicate_text | 원문의 술어 그대로 | "처리할 수 있다" |
-| RuleAction | 규칙의 **행위 하나.** 원문 문구(`display`)를 가지고, 행위 유형(`ACTION_TYPE`)과 대상(`OBJECT`) Class를 가리킴. 행위가 하나뿐이어도 거침. 규칙에 속하므로 규칙을 지우면 함께 사라짐 (**행위 항목**). 사전에 있는 Action 개념(**행위 유형**)과 구분 | '가명정보를 처리' → 처리 + 가명정보 |
-| DecisionTable (임상) | 결정표 한 장. 행 하나가 Rule 하나이고 `PART_OF`로 연결. 적용 방식(`hit_policy`)을 가짐 | TB.E4.7.DT |
+| RuleAction | 규칙의 **행위 하나.** 원문 문구(`display`)를 가지고, 행위 유형(`ACTION_TYPE`)과 대상(`OBJECT`) Class를 가리킴. 행위가 하나뿐이어도 거침. 규칙에 속하므로 규칙을 지우면 함께 사라짐 (**행위 항목**). 사전에 있는 Action 개념(**행위 유형**)과 구분. 대상이 행위이면 그 행위도 RuleAction으로 세워 `OBJECT`로 가리키며, 그것은 규칙에 직접 붙지 않음 | '가명정보를 처리' → 처리 + 가명정보 |
+| DecisionTable (임상) | 결정표 한 장. 행 하나가 Rule 하나이고 `PART_OF`로 연결. 적용 방식(`hit_policy`)과 그 표가 쓰이는 활동(`trigger`, 원문 그대로)을 가짐 | TB.E4.7.DT |
 | `:Observable` / `:Finding` (임상, 임시) | Class의 임상 범주. **확인하는 항목**과 **값**. 어느 쪽인지는 `ATTRIBUTE` / `VALUE` 관계가 정함 | Risk group / Contacts |
 | RuleCondition | 규칙이 **언제 적용되는지.** attribute(무엇이) / operator(어떤 비교로) / value(어떤 값) | {보유 기간, <=, P1Y} |
+| RuleRefinement (임상) | 행위를 **더 구체적으로 만드는 말.** 좁히는 말(제외)과 정보를 더하는 말을 함께 담음. attribute(행위의 어느 자리인지. 지금은 '대상') / operator(`IS_A`, `NOT_IS_A`) / 값(`VALUE`로 Class 하나). RuleAction 하나에 속함. 상황 값과 비교하지 않으므로 조건(RuleCondition)과 구분 | {대상, NOT_IS_A, Fluoroquinolones} |
 | Source | 근거 문서와 그 안의 위치 | 법 > 조 > 항 > 호 |
 | text_status | 출처 원문의 상태. 확인됨 / 미확인 / 미수집 | |
 | status | 검토 상태. 초안 / 검토됨 | |
@@ -55,13 +56,15 @@ Knowledge DB 설계 문서에 나오는 용어의 정의입니다. 새 용어가
 | SUBJECT | **수범자.** 규칙의 의무·금지·허용을 받는 자이자, 규제되는 행위를 하는 자 |
 | ACTION | 규제되는 행위. 수범자가 직접 하는 행위로 잡음. Rule → RuleAction(행위 항목) 연결 |
 | ACTION_TYPE | RuleAction → Class:Action 연결. 그 행위 항목이 **어떤 유형의 행위인지** |
-| OBJECT | 행위가 직접 다루는 것. 정보, 업무, 사람 모두 가능. RuleAction에 붙음 |
+| OBJECT | 행위가 직접 다루는 것. 정보, 업무, 사람 모두 가능. RuleAction에 붙음. 다루는 것이 행위이면 Class가 아니라 그 행위를 담은 RuleAction을 가리킴 (예: 권고받는 행위). 임상 프로파일에서는 문구나 후보로 정하지 못해 추정으로 이은 대상에 근거를 `basis`(`같은 표`)로 남김 |
 | PARTY {role} (미결정) | 대상 외에 행위에 관여하는 다른 당사자 (수령자, 수탁자 등) |
 | PURPOSE | 행위의 목적 |
 | CONDITION | Rule → RuleCondition 연결 |
 | ATTRIBUTE (임상) | RuleCondition → Class. 조건이 **무엇을 보는지** |
 | HAS_OPTION (임상) | 항목 Class → 값 Class. 그 항목이 가질 수 있는 선택지 |
-| VALUE | 조건의 비교 값이 개념일 때 그 Class를 가리킴 |
+| TRIGGER {basis} (임상) | DecisionTable → RuleAction. **이 표를 부르는 행위.** 여러 개면 그중 하나만 실행돼도 그 표를 씀. Class에는 붙이지 않음. 이은 근거를 `basis`(`이름 일치` / `짝지음`)로 남김 |
+| REFINEMENT (임상) | RuleAction → RuleRefinement. 그 행위를 **더 구체적으로 만드는 말.** 규칙에 직접 붙은 행위에도, 다른 행위의 대상인 행위에도 붙음 |
+| VALUE | 조건의 비교 값이 개념일 때 그 Class를 가리킴. 임상 프로파일에서는 RuleAction과 RuleRefinement에도 붙음: 값 지정이 정한 값, 제안이 내놓은 후보, 구체화가 가리키는 Class. 뜻은 조건과 구체화에서는 연산자가, 행위에서는 행위 유형이 정함 |
 | EXCEPTION_TO | A 규칙이 적용되면 B 규칙은 적용되지 않음 |
 | DERIVED_FROM | 규칙의 근거 출처 |
 | DEFINED_IN | 개념의 정의가 있는 출처 |
@@ -88,7 +91,14 @@ Knowledge DB 설계 문서에 나오는 용어의 정의입니다. 새 용어가
 | 출력 유형 (임상) | 규칙이 적용될 때 **시스템이 하는 일**의 종류. Rule의 `output_type`. modality가 아님 |
 | 3값 평가 | 조건을 참 / 거짓 / 모름으로 평가하는 것. 값이 없으면 모름이고 규칙은 "정보 부족" |
 | 적용 방식 (hit policy) | 결정표에서 여러 행이 맞을 때의 처리. "처음 맞는 행"(First)이면 행 순서가 뜻을 가짐. "맞는 행 모두, 행 순서대로"(Rule order)도 있음 |
+| Trigger (임상) | 결정표 머리말의 칸. 그 표가 **쓰이는 활동**(업무 흐름의 단계)의 ID와 이름. 어느 규칙이 그 표를 부르는지는 적혀 있지 않아, 다른 표의 행위 문구를 활동 이름과 맞춰 `TRIGGER`로 이음 |
 | 값 지정 | 규칙이 항목의 값을 정하는 행위. `ACTION_TYPE`이 `Set`인 RuleAction |
+| 제안 (임상) | 규칙이 항목의 값으로 고를 **후보**를 내놓는 행위. `ACTION_TYPE`이 `Propose`인 RuleAction. 고를 항목은 `OBJECT`로, 후보는 `VALUE`(여럿)로 가리킴 |
+| 선택 (임상) | 내놓은 후보 중에서 **사람이 고르는** 행위. 규칙에 직접 붙고 `ACTION_TYPE`이 `Select`인 RuleAction. 대상은 같은 규칙의 제안과 같은 항목. 고른 값은 규칙에 없고 상황으로 들어옴 |
+| 권고 행위 (임상) | 시스템이 의료진에게 **권고하는** 행위. `ACTION_TYPE`이 `Recommend`인 RuleAction. 대상은 **권고받는 행위**이며 RuleAction으로 세워 `OBJECT`로 가리킴. 권고받는 일이 둘인 문구는 아직 대상 없이 원문 문구에 남음. 가이드라인의 "권고한다"는 행위가 아니라 강도(modality)이므로 구분 |
+| 구체화 (임상) | 행위 문구에서 행위를 좁히거나 정보를 더하는 말을 `:RuleRefinement`로 담는 것. 조건과 가르는 물음: 그 말을 뺐을 때 "무엇을 하는가"가 넓어지면 구체화, "언제 하는가"가 넓어지면 조건. 평가기는 판정하지 않고 행위와 함께 돌려줌 |
+| 예약된 행위 유형 (임상) | 평가기가 뜻을 아는 행위 유형. `Set`, `Propose`, `Select`. `Recommend`, `Create` 같은 그 밖의 유형은 예약되지 않음. 규칙에 직접 붙은 RuleAction에만 적용하며, 다른 행위의 대상인 RuleAction은 유형이 같아도 평가기가 읽지 않음 |
+| 임시 선택지 (임상) | 원문에는 나오지만 데이터 사전의 선택지 목록에 없는 값. `not_in_dictionary: true`로 표시해 그 항목 아래에 둠. 사전의 어느 선택지와 같은지 사람이 짝지으면 없어짐 |
 | 파생 항목 | 입력받지 않고 규칙이나 계산으로 값이 정해지는 항목 (`derived`). 점수 등 |
 | 역할 어휘 (미결정) | PARTY의 role과 RuleCondition의 attribute에 쓸 이름 목록. 계층을 가짐 |
 | 검증 네 층 | 구조 검증, 원문 대조, 의미 검토, 기능 검증 |

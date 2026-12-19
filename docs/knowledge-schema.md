@@ -235,7 +235,7 @@ OWL 추론기는 다음이 필요할 때 함께 씁니다.
 | 규칙 구성 | `SUBJECT` | Rule → Class | 누가 | |
 | | `ACTION {order}` | Rule → RuleAction | 규칙의 행위 하나. 여럿이면 `order`로 순서 (5.3) | |
 | | `ACTION_TYPE` | RuleAction → Class:Action | 그 행위의 유형 (무엇을 하는가) | ODRL `action` |
-| | `OBJECT` | RuleAction → Class (범주 제한 없음) | 그 행위가 직접 다루는 것 (무엇을, 누구를) | ODRL `target` |
+| | `OBJECT` | RuleAction → Class (범주 제한 없음) 또는 RuleAction | 그 행위가 직접 다루는 것 (무엇을, 누구를). 다루는 것이 행위이면 그 행위를 담은 RuleAction (5.3 '대상이 행위일 때') | ODRL `target` |
 | | `PARTY {role}` | RuleAction → Class | 대상 외의 다른 당사자. **검토 중** (11장) | 역할 어휘 계층으로 OWL `subPropertyOf`를 흉내 냄 |
 | | `PURPOSE` | Rule → Class:Purpose | 어떤 목적일 때 | |
 | | `CONDITION` | Rule → RuleCondition | 세부 조건 | ODRL `constraint` 참고 |
@@ -324,7 +324,7 @@ modality는 규칙의 강도(해야 함, 하면 안 됨, 해도 됨 등)를 나�
 |---|---|---|
 | `SUBJECT` | **수범자**: 그 규칙의 의무, 금지, 허용을 받는 자 (문장의 주어가 아님). 규칙이 규제하는 행위의 행위자와 같음 | ODRL `assignee`, LegalRuleML bearer |
 | `ACTION` / `ACTION_TYPE` | 규율되는 행위. Rule이 `ACTION`으로 RuleAction을 가리키고, RuleAction이 `ACTION_TYPE`으로 행위 개념을 가리킴 (5.3) | |
-| `OBJECT` | 그 행위가 **직접 다루는 것** (무엇을, 누구를). 범주 제한 없음: 정보·업무뿐 아니라 Agent도 올 수 있음 (감독, 지정, 제재). RuleAction에 붙음 | ODRL `target` |
+| `OBJECT` | 그 행위가 **직접 다루는 것** (무엇을, 누구를). 범주 제한 없음: 정보·업무뿐 아니라 Agent도 올 수 있음 (감독, 지정, 제재). 다루는 것이 행위이면 Class가 아니라 RuleAction을 가리킴 (5.3). RuleAction에 붙음 | ODRL `target` |
 | `PARTY {role}` | 대상과 별개로 행위에 관여하는 **다른 당사자** (수령자, 수탁자, 신고 기관 등). **검토 중** (11장, 기존 `COUNTERPART` 안 대체) | |
 | `PURPOSE` | 행위의 목적 | |
 
@@ -444,8 +444,26 @@ RuleAction은 규칙 문장 속에 쓰인 **구절**이고, Action(Class)은 사
 
 **행위가 여럿일 때:** RuleAction을 Rule에 여러 개 직접 붙이고 `order`로 순서를 둡니다. 뜻은 "모두, 이 순서로"입니다. RuleCondition을 여러 개 직접 붙이면 "모두 충족(AND)"인 것과 같습니다. "이 중 하나를 택한다"처럼 기본 뜻과 다른 조합은 묶음 노드(`:RuleActionGroup`, 조건 쪽의 `:RuleConditionGroup`에 대응)로 표현합니다. 실제로 필요한 원문이 나올 때 도입합니다.
 
+**대상이 행위일 때:** 행위가 다루는 것이 사물이 아니라 **다른 행위**일 수 있습니다. "~하도록 권고한다"처럼 남이 할 일을 다루는 행위가 그렇습니다. 다뤄지는 행위도 유형과 대상을 가지는데, Action 개념에는 대상을 붙일 수 없습니다(위 표). 그래서 그 행위를 RuleAction으로 세우고, 바깥 RuleAction이 `OBJECT`로 가리킵니다. 아래는 임상 예제(WHO 결핵 DAK)의 문구입니다.
+
+```
+(:Rule) ─ACTION {order:1}─▶ (:RuleAction {display:'Recommend to the health worker to select appropriate second-line agents (except FLQ)'})
+                               ├─ACTION_TYPE─▶ (Recommend :Class:Action)                 무엇을 하는가: 권고
+                               └─OBJECT──────▶ (:RuleAction {display:'select appropriate second-line agents (except FLQ)'})   무엇을 권고하는가
+                                                  ├─ACTION_TYPE─▶ (Select :Class:Action)
+                                                  └─OBJECT──────▶ (Second-line agents :Class:Object)
+```
+
+- **가리켜진 RuleAction은 Rule에 `ACTION`으로 붙지 않습니다.** `ACTION`으로 붙은 것은 그 규칙이 하게 하는 행위이고, `OBJECT`로 가리켜진 것은 그 행위가 다루는 행위입니다. "이 규칙이 무엇을 하라고 하는가"는 `ACTION`만 따라가서 답합니다.
+- **가리켜진 것도 RuleAction입니다.** 규칙 문장 속 구절이고, 규칙을 지우면 함께 사라지며, 바깥 RuleAction 하나에만 속합니다. `display`는 바깥 문구 중 그 행위를 말하는 부분입니다.
+- **지금은 대상인 행위가 하나일 때만 씁니다.** 둘 이상이어도 `OBJECT`를 여러 개 붙이지 않습니다. 같은 역할 관계가 여러 개면 OR로 읽으므로(5장 '여러 개일 때의 해석') "A도 하고 B도 하도록"이 "둘 중 하나"가 됩니다. 묶음(`:RuleActionGroup`)을 정한 뒤에 담습니다 (11장 'RuleAction의 세부').
+- **대상으로 규칙을 찾을 때**는 `OBJECT`를 한 단계 더 따라가야 안쪽 행위의 대상까지 잡힙니다: `(r:Rule)-[:ACTION]->(:RuleAction)-[:OBJECT*1..2]->(:Class {id:$object})`.
+- 임상 예제에서 처음 썼고(임상 프로파일 '권고: Recommend'), 법령 예제에는 아직 쓰지 않았습니다. 다른 사람의 **의무**인 절을 다른 Rule로 잇는 안(`ENSURES`)은 그대로입니다 (11장 '절을 대상으로 하는 경우').
+
+**문구 안의 "(except FLQ)":** 위 문구의 "(except FLQ)"는 안쪽 행위의 대상을 좁히는 말입니다. 규칙이 언제 적용되는지를 말하지 않으므로 조건(`CONDITION`)이 아닙니다. 이렇게 행위를 더 구체적으로 만드는 말은 임상 프로파일이 `:RuleRefinement`로 담습니다(임상 프로파일 '행위의 구체화: RuleRefinement'). 코어에는 올리지 않았고, 코어의 `CONDITION`은 Rule에만 붙습니다.
+
 **RuleAction 속성**
-- `id`: 규칙 ID + 순번 (예: `R-0042-A1`)
+- `id`: 규칙 ID + 순번 (예: `R-0042-A1`). 다른 행위의 대상인 RuleAction은 바깥 RuleAction의 ID + 순번
 - `display`: 그 행위를 말하는 **원문 문구 그대로**. 판단에는 쓰지 않습니다.
 - `status`: 행위 유형·대상 분해를 사람이 검토했는지 (`초안` / `검토됨`)
 
@@ -691,9 +709,9 @@ RETURN r, collect(DISTINCT p) AS purposes, collect(DISTINCT c) AS conditions,
 |---|---|
 | **역량 질문 (가장 먼저)** | 이 DB가 답해야 할 질문 5~10개. 필요한 Class, 관계, 평가 문항이 여기서 정해짐 |
 | 대상 문서 | 분야마다 첫 번째로 넣을 문서, 외부 전송 가능 여부 (프로파일의 예제) |
-| RuleAction의 세부 | ① `PURPOSE`를 Rule에 둘지 RuleAction에 둘지 (잠정 Rule) ② 행위가 여럿일 때 "모두, 순서대로" 외의 조합(택일, 선후 조건)을 `:RuleActionGroup`으로 표현할지 (5.3). 임상 예제에서 택일 행위가 처음 나옴(28개 규칙, 임상 프로파일) |
+| RuleAction의 세부 | ① `PURPOSE`를 Rule에 둘지 RuleAction에 둘지 (잠정 Rule) ② 행위가 여럿일 때 "모두, 순서대로" 외의 조합(택일, 선후 조건)을 `:RuleActionGroup`으로 표현할지 (5.3). 임상 예제에서 택일 행위가 처음 나옴(28개 규칙, 임상 프로파일) ③ 대상인 행위(5.3 '대상이 행위일 때')가 둘 이상일 때 "둘 다"를 말하는 묶음. 임상 예제의 권고 문구 3가지(RuleAction 6개)가 대상 없이 남아 있음 ④ 행위 하나의 때를 말하는 조건(임상 예제의 "… if TB disease is ruled out")을 그 RuleAction에 `CONDITION`으로 붙일지. 지금 `CONDITION`은 Rule에만 붙음. 그 문구는 ③의 묶음이 먼저 필요. 행위를 좁히거나 정보를 더하는 말("… (except FLQ)")은 조건이 아니며 임상 프로파일의 `:RuleRefinement`로 정함 |
 | RuleCondition의 항목 | 코어는 조건이 보는 것을 `attribute` 문자열로 두지만, 임상 예제는 `ATTRIBUTE` 관계로 Class를 가리킴(임상 프로파일). 코어도 관계로 통일할지. 통일하면 '역할 어휘'가 Class 계층이 됨 |
-| 값 지정과 간주 | 임상 예제의 값 지정(`Set` 유형 RuleAction)을 코어로 올릴지. 법령의 "~로 본다"(간주)에 같은 구조를 쓸 수 있는지 |
+| 값 지정과 간주 | 임상 예제의 값 지정(`Set` 유형 RuleAction)을 코어로 올릴지. 법령의 "~로 본다"(간주)에 같은 구조를 쓸 수 있는지. 임상 예제에는 예약된 유형이 둘 더 있음: 후보를 내놓는 `Propose`와 사람이 고르는 `Select` (임상 프로파일 '제안과 선택'). 이때 `VALUE`가 RuleAction에서도 나감 |
 | 외부 자료의 ID | 외부 자료가 준 ID(예: WHO `TB.B3.DE.1`)를 그대로 쓸지, `K-`를 새로 주고 `SAME_AS`로 연결할지 |
 | 범주 이름 | `:Object`가 역할 `OBJECT`와 이름이 겹침. `OBJECT`에는 Agent도 오므로(예: 수탁자를 감독) `:Information`으로 바꾸는 안 검토 중 |
 | 당사자 역할 (`PARTY {role}`) | 아래 '당사자 역할과 역할 어휘' (기존 `COUNTERPART` 안 대체) |
@@ -797,6 +815,7 @@ RETURN r, collect(DISTINCT p) AS purposes, collect(DISTINCT c) AS conditions,
 | 절의 성격 | 가리키는 노드 | 연결 |
 |---|---|---|
 | 다른 사람의 **의무** | Rule (구조 + modality) | `ENSURES` (위 '의무의 내용과 기준') |
+| 다른 사람이 **할 행위** (권고의 내용) | RuleAction (유형 + 대상, modality 없음) | `OBJECT` (5.3 '대상이 행위일 때') |
 | **상황·사실** ("정보주체가 동의를 철회한 때") | 사건 패턴 노드 (구조만, modality 없음) | 관계 이름 미정 |
 | 구조가 아직 필요 없음 | 없음 | `predicate_text`와 원문에 남기고, OBJECT는 핵심 대상만 |
 
@@ -811,6 +830,8 @@ R-xx (의무) ─SUBJECT→ 개인정보처리자 ─ACTION→ 감독 ─OBJECT�
 
 - **한계:** 원문의 절("안전하게 처리")과 연결한 규칙(안전조치 의무)의 범위가 정확히 같지 않을 수 있고, 대응하는 규칙이 없을 수도 있습니다. 이때는 사건 패턴을 쓰거나 원문에 남깁니다.
 - **판단 기준:** 법이 그 표현을 이름처럼 반복해서 쓰면 Class로, 그 안의 참여자를 질의해야 하면 구조로 표현합니다.
+- **임상 예제의 사례:** 결정표의 권고 문구("Recommend to the health worker to …", RuleAction 8개)는 권고받는 일이 절입니다. 권고받는 행위를 RuleAction으로 세워 `OBJECT`로 가리킵니다(5.3 '대상이 행위일 때'). 권고받는 일이 하나인 문구(RuleAction 2개)에 적용했습니다. 둘인 문구(3가지, RuleAction 6개)는 대상을 둘 붙이면 "둘 중 하나"로 읽히므로(5장 '여러 개일 때의 해석'), 묶음(`:RuleActionGroup`)을 정할 때까지 유형(`Recommend`)만 붙이고 절은 원문에 둡니다 (임상 프로파일 '권고: Recommend').
+- **사건 패턴과의 관계:** 대상인 RuleAction은 강도(modality) 없이 구조(유형 + 대상)만 가진다는 점에서 사건 패턴과 모양이 같습니다. 다만 일어난 상황이 아니라 할 일이고, 그 일을 하는 쪽을 따로 가리키지 않습니다. 사건 패턴 노드를 정할 때 둘을 같은 종류로 볼지 함께 정합니다.
 
 ### 사건과 상태
 

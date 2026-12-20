@@ -62,6 +62,9 @@ display는 원문 표기 그대로다. RuleCondition의 display는 적재할 때
     그 활동 이름과 같으면 basis '이름 일치'로, 문구가 달라 직접 짝지은 것(trigger_pairs.json, 초안)은
     basis '짝지음'으로 잇는다 (link_triggers).
 조건이 "무엇을 보는지"는 ATTRIBUTE 관계로만 나타낸다 (Condition에 이름을 복사하지 않는다).
+평가(eval)는 아는 사실만으로 말할 수 있는 것을 세 가지로 돌려준다: 확정된 규칙(rules), 후보 규칙(candidate_rules,
+규칙마다 기다리는 조건 waiting), 필요한 정보(missing). 조건이 필수인지 선택인지는 가리지 않는다 (evaluate).
+값이 없음을 보는 조건(is NULL)으로 맞은 규칙에는 그 조건을 met_by_absence로 표시한다.
     python scripts/dak_decision_table.py eval --table TB.E4.7.DT --from-graph --case '{...}'
 """
 
@@ -781,38 +784,74 @@ def chosen_among(rule, case, option_names):
     return choices
 
 
-def evaluate(table, case):
-    """판단표를 hit policy대로 평가한다.
+def condition_text(condition, labels, option_names):
+    """조건 하나를 글로 적는다: 항목 + 연산자 + 값. 적재할 때 조립하는 display와 같은 순서다."""
+    text = f"{labels[condition['attribute_id']]} {condition['operator']}"
+    if condition.get("value_ids"):
+        return f"{text} {', '.join(sorted(option_names.get(v, v) for v in condition['value_ids']))}"
+    value = condition.get("value")
+    if value is None:
+        return text
+    if isinstance(value, list):
+        value = ", ".join(str(v) for v in value)
+    elif isinstance(value, float) and value.is_integer():
+        value = int(value)
+    unit = f" {condition['unit']}" if condition.get("unit") else ""
+    transform = f" ({condition['transform']})" if condition.get("transform") else ""
+    return f"{text} {value}{unit}{transform}"
 
-    결과 status: 적용 / 정보 부족 / 해당 없음.
-    First 정책에서는 앞선 규칙이 '모름'이면 뒤 규칙이 맞아도 확정하지 않는다.
-    적용된 규칙마다 값 지정(sets)과 제안·선택(choices)을 함께 돌려준다.
+
+def evaluate(table, case):
+    """판단표를 hit policy대로 평가한다. 아는 사실만으로 말할 수 있는 것을 세 가지로 돌려준다.
+
+    rules: 확정된 규칙. 조건이 모두 맞았다.
+    candidate_rules: 후보 규칙. 아는 사실과 어긋나는 조건은 없지만, 값이 없어 판정하지 못한 조건이 있다.
+        그 조건을 규칙마다 waiting에 담는다. 조건이 필수인지 선택인지는 가리지 않는다.
+    missing: 필요한 정보. 후보 규칙이 기다리는 항목.
+    status: 적용(확정된 규칙이 있음) / 정보 부족(확정된 규칙이 없고 후보 규칙이 있음) / 해당 없음(둘 다 없음).
+
+    First 정책에서는 앞선 규칙이 '모름'이면 뒤 규칙이 맞아도 확정하지 않는다. 그 규칙은 tentative 표시를 달아
+    후보 규칙의 끝에 둔다. 기다리는 조건은 없고, 앞선 후보가 모두 적용되지 않으면 적용된다.
+    값이 없음을 보는 조건(is_null)은 값이 없으면 참이다. 그렇게 맞은 조건이 있는 규칙에는 그 조건을
+    met_by_absence에 담는다. 값을 넘기지 않아서 맞은 것일 수 있으므로, 받는 쪽이 그 값을 다시 확인할 수 있게 한다.
+    확정된 규칙과 후보 규칙마다 값 지정(sets)과 제안·선택(choices)을 함께 돌려준다.
     """
     case, assumed = normalize_case(table, case)
     labels = {de["id"]: de["display"] for de in table["data_elements"]}
     option_names = {o["id"]: o["label"] for de in table["data_elements"] for o in de["options"]}
     first = table["hit_policy"].startswith("f")
-    hits, missing, pending = [], [], []
+    hits, missing, candidates = [], [], []
     for rule in sorted(table["rules"], key=lambda r: r["order"]):
         results = [(c, test(c, case)) for c in rule["conditions"]]
         if any(v is False for _, v in results):
             continue
-        unknown = list(dict.fromkeys(labels[c["attribute_id"]] for c, v in results if v is UNKNOWN))
-        if unknown:
-            pending.append(rule["id"])
-            missing += [a for a in unknown if a not in missing]
+        waiting = [c for c, v in results if v is UNKNOWN]
+        if waiting:
+            candidates.append((rule, waiting))
+            missing += [a for a in dict.fromkeys(labels[c["attribute_id"]] for c in waiting) if a not in missing]
             continue
         hits.append(rule)
         if first:
             break
-    if first and hits and pending:
-        result = {"status": "정보 부족", "missing": missing, "pending_rules": pending, "tentative": hits[0]["id"]}
-    elif not hits:
-        result = {"status": "정보 부족" if missing else "해당 없음", "missing": missing, "pending_rules": pending}
-    else:
-        shown = ("id", "modality", "output_type", "sets", "actions", "action_text", "guidance")
-        result = {"status": "적용", "missing": missing if not first else [],
-                  "rules": [{**{k: r[k] for k in shown}, "choices": chosen_among(r, case, option_names)} for r in hits]}
+
+    shown = ("id", "modality", "output_type", "sets", "actions", "action_text", "guidance")
+
+    def as_text(conditions):
+        return [{"attribute": labels[c["attribute_id"]], "display": condition_text(c, labels, option_names)}
+                for c in conditions]
+
+    def describe(rule):
+        described = {**{k: rule[k] for k in shown}, "choices": chosen_among(rule, case, option_names)}
+        absent = [c for c in rule["conditions"] if c["operator"] == "is_null"]  # 여기까지 온 규칙에서는 모두 참이다
+        return {**described, "met_by_absence": as_text(absent)} if absent else described
+
+    candidate_rules = [{**describe(rule), "waiting": as_text(waiting)} for rule, waiting in candidates]
+    if first and hits and candidates:  # 앞선 후보가 적용될 수도 있어 확정하지 못한다
+        candidate_rules.append({**describe(hits[0]), "waiting": [], "tentative": True})
+        hits = []
+    status = "적용" if hits else "정보 부족" if candidate_rules else "해당 없음"
+    result = {"status": status, "rules": [describe(r) for r in hits], "candidate_rules": candidate_rules,
+              "missing": missing}
     if assumed:
         result["assumed"] = assumed
     return result
@@ -828,6 +867,7 @@ def table_from_graph(table_id):
       OPTIONAL MATCH (r)-[:CONDITION]->(c:RuleCondition)-[:ATTRIBUTE]->(d:Observable)
       OPTIONAL MATCH (c)-[:VALUE]->(v:Class)
       WITH c, d, collect(v.id) AS value_ids
+      ORDER BY toInteger(split(c.id, '.C')[-1])  // 표의 칸 순서. 적재할 때 조건 ID 끝에 붙인 순번이다
       RETURN collect(CASE WHEN c IS NULL THEN null ELSE
         {attribute_id: d.id, operator: c.operator, value: c.value, unit: c.unit, transform: c.transform,
          value_ids: value_ids} END) AS conditions
@@ -1373,7 +1413,9 @@ def main():
     parser.add_argument("command", choices=["convert", "load", "link", "eval"])
     parser.add_argument("--table", default="TB.E4.7.DT", help="표 ID. convert와 load는 all도 받는다")
     parser.add_argument("--case", help="상황 값 JSON (데이터 요소 label 또는 ID: 값)")
-    parser.add_argument("--cases", help="상황 목록 JSON 파일 [{name, case, expect}]")
+    parser.add_argument("--cases", help="상황 목록 JSON 파일 [{name, case, expect}]. expect는 처음 확정된 규칙의 ID 또는 status. "
+                                        "expect_candidates(후보 규칙 ID), expect_missing(필요한 정보), "
+                                        "expect_absent(값이 없어서 확정된 규칙의 그 항목)는 적으면 견준다")
     parser.add_argument("--from-graph", action="store_true", help="JSON 대신 Neo4j에서 규칙을 읽어 평가")
     parser.add_argument("--reset", action="store_true", help="load 전에 이 예제의 노드를 모두 지움")
     args = parser.parse_args()
@@ -1409,9 +1451,18 @@ def main():
                 result = evaluate(table, item["case"])
                 got = result["rules"][0]["id"] if result["status"] == "적용" else result["status"]
                 ok = got == item["expect"]
+                candidates = [r["id"] for r in result["candidate_rules"]]
+                absent = list(dict.fromkeys(c["attribute"] for r in result["rules"] for c in r.get("met_by_absence", [])))
+                wrong = [f" ({name}: 기대 {item[k]} / 결과 {actual})"  # 후보 규칙, 필요한 정보, 값 없음은 적어 둔 사례에서만 견준다
+                         for k, name, actual in (("expect_candidates", "후보", candidates), ("expect_missing", "부족", result["missing"]),
+                                                 ("expect_absent", "값 없음", absent))
+                         if k in item and sorted(item[k]) != sorted(actual)]
+                ok = ok and not wrong
                 passed += ok
-                extra = "".join(f" ({name}: {', '.join(result[k])})" for k, name in (("missing", "부족"), ("assumed", "가정")) if result.get(k))
-                print(f"{'✅' if ok else '❌'} {item['name']}: 기대 {item['expect']} / 결과 {got}{extra}")
+                extra = "".join(f" ({name}: {', '.join(values)})" for name, values in (
+                    ("후보", [c.split(".")[-1] for c in candidates]), ("부족", result["missing"]),
+                    ("값이 없어서 확정", absent), ("가정", result.get("assumed"))) if values)
+                print(f"{'✅' if ok else '❌'} {item['name']}: 기대 {item['expect']} / 결과 {got}{extra}{''.join(wrong)}")
             print(f"{passed}/{len(cases)} 통과")
         else:
             print(json.dumps(evaluate(table, json.loads(args.case)), ensure_ascii=False, indent=2))

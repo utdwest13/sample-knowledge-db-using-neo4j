@@ -68,7 +68,7 @@ BPMN_KINDS = {"task": TASK, "businessRuleTask": DECISION, "subProcess": SUBPROCE
 LINK_EVENTS = {"intermediateThrowEvent": "throw", "intermediateCatchEvent": "catch"}
 UNNUMBERED_PREFIX = {SUBPROCESS: "SP", GROUP: "SP", TASK: "T", DECISION: "T", GATEWAY: "G", PARALLEL: "P"}
 KINDS = {TASK, DECISION, SUBPROCESS, GROUP, GATEWAY, PARALLEL, START, END}
-NO_TABLE = {"TB.D14"}  # 표 아이콘이 있지만 일정표(TB.D14.S)라 판단표로 적재하지 않은 활동
+SCHEDULE_OF = {"TB.D14": "TB.D14.S"}  # 표 아이콘이 있지만 판단표가 아니라 일정표를 쓰는 활동과 그 일정표
 
 
 def local(element):
@@ -426,8 +426,11 @@ def check(tx=None):
             if cell != (activity, norm(name)):
                 failures.append(f"Trigger 칸과 활동이 다름: {t['table']} 칸 {t['trigger']!r} / 활동 {activity} {name!r}")
     for node_id, node in sorted(nodes.items()):
-        if (node["kind"] == DECISION) != (node_id in with_table or node_id in NO_TABLE):
+        if (node["kind"] == DECISION) != (node_id in with_table or node_id in SCHEDULE_OF):
             failures.append(f"판단 활동과 판단표가 맞지 않음: {node_id} ({node['kind']})")
+    linked = {t["id"]: t["activities"] for t in schedules}
+    failures += [f"일정표를 쓰는 활동에 일정표가 이어져 있지 않음: {a} → {s} (먼저 dak_schedule.py load를 실행)"
+                 for a, s in SCHEDULE_OF.items() if linked.get(s) != [a]]
     failures += [f"일정표의 활동이 다름: {t['id']} {t['activities']}" for t in schedules
                  if t["activities"] != [activity_of(t["trigger"])[0]]]
     notes = read_notes()

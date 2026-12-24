@@ -1298,6 +1298,15 @@ def step_rows(st, rule_id=None, parent_id=None):
         yield from step_rows(target, parent_id=st["id"])
 
 
+def stale(table_id):
+    """변환 결과가 지금의 형식과 맞지 않으면 그 까닭을 돌려준다. 그래프를 지우기 전에 본다.
+    차례가 붙은 항목(base_id)이 있는데 원래 항목이 표와 함께 들어 있지 않으면 IS_A를 이을 수 없다."""
+    table = json.loads((DATA_DIR / f"{table_id}.json").read_text())
+    have = {de["id"] for de in table.get("base_elements", []) + table["data_elements"]}
+    lost = sorted({de["base_id"] for de in table["data_elements"] if de.get("base_id")} - have)
+    return [f"{table_id}: 원래 항목 {', '.join(lost)}이 변환 결과에 없음"] if lost else []
+
+
 def load(table_id, reset):
     from snomed_common import get_driver
 
@@ -1403,6 +1412,10 @@ def main():
             raise SystemExit(f"변환하지 못한 표: {failed}")
     elif args.command == "load":
         tables = sorted(f.stem for f in DATA_DIR.glob("TB.*.DT.json")) if args.table == "all" else [args.table]
+        old = [problem for table_id in tables for problem in stale(table_id)]
+        if old:  # 그래프를 지우기 전에 멈춘다
+            raise SystemExit("이전 형식의 변환 결과입니다. convert를 다시 실행한 뒤 넣으세요 (그래프는 바꾸지 않았습니다):\n  "
+                             + "\n  ".join(old))
         failures = []
         for i, table_id in enumerate(tables):  # 표 전체를 넣은 뒤 검증 결과를 한꺼번에 알린다
             failures += load(table_id, args.reset and i == 0)

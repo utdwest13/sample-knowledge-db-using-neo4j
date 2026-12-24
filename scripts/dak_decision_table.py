@@ -88,6 +88,9 @@ LOGIC_XLSX = DATA_DIR / "TB DAK_decision-support logic.xlsx"
 DICT_XLSX = DATA_DIR / "TB DAK_core data dictionary.xlsx"
 SOURCE_ID = "WHO-TB-DAK-1.0.0"
 EXAMPLE_TAG = "tb-dak"
+# 변환 결과(JSON)의 형식 번호. 형식이나 읽는 방법이 바뀌어 이전 결과를 그대로 넣으면 안 될 때 올린다.
+# 2: 같은 항목의 1차·2차 검사를 따로 세우고(base_id), 원래 항목을 표와 함께 둔다(base_elements)
+FORMAT_VERSION = 2
 TERMS_KO_JSON = DATA_DIR / "terms_ko.json"  # {"요소 ID": [대표 이름, 동의어, ...]}. 직접 붙인 한국어 이름(초안)
 # {"행위 원문": {"action": 동사, "object": 대상}}. 직접 나눈 초안. object는 없어도 되고,
 # 대상이 행위이면 글자 대신 {"display": 그 행위의 문구, "action": 동사, "object": 대상}을 적는다 (apply_parts).
@@ -751,7 +754,7 @@ def convert(table_id):
     table = {
         "id": decision_id, "sheet": table_id, "business_rule": meta.get("Business rule"),
         "trigger": meta.get("Trigger"), "hit_policy": meta.get("Hit policy indicator", "").lower(),
-        "source_id": SOURCE_ID, "rules": rules, "data_elements": list(used.values()), "conversion_notes": notes,
+        "format": FORMAT_VERSION, "source_id": SOURCE_ID, "rules": rules, "data_elements": list(used.values()), "conversion_notes": notes,
         "base_elements": [b for i, b in bases.items() if i not in used],
     }
     out = DATA_DIR / f"{decision_id}.json"
@@ -1299,12 +1302,18 @@ def step_rows(st, rule_id=None, parent_id=None):
 
 
 def stale(table_id):
-    """변환 결과가 지금의 형식과 맞지 않으면 그 까닭을 돌려준다. 그래프를 지우기 전에 본다.
-    차례가 붙은 항목(base_id)이 있는데 원래 항목이 표와 함께 들어 있지 않으면 IS_A를 이을 수 없다."""
+    """변환 결과가 지금의 형식이 아니면 그 까닭을 돌려준다. 그래프를 지우기 전에, 그리고 평가하기 전에 본다.
+    형식 번호가 없거나 다르면 이전 변환기가 만든 것이다 (예: 1차·2차 검사가 한 항목으로 합쳐진 TB.C16.4.DT).
+    차례가 붙은 항목(base_id)이 있는데 원래 항목이 표와 함께 들어 있지 않아도 넣지 않는다."""
     table = json.loads((DATA_DIR / f"{table_id}.json").read_text())
+    if table.get("format") != FORMAT_VERSION:
+        return [f"{table_id}: 변환 형식 {table.get('format', '없음')} (지금은 {FORMAT_VERSION})"]
     have = {de["id"] for de in table.get("base_elements", []) + table["data_elements"]}
     lost = sorted({de["base_id"] for de in table["data_elements"] if de.get("base_id")} - have)
     return [f"{table_id}: 원래 항목 {', '.join(lost)}이 변환 결과에 없음"] if lost else []
+
+
+OLD_FORMAT = "이전 형식의 변환 결과입니다. convert를 다시 실행하세요"
 
 
 def load(table_id, reset):
@@ -1414,14 +1423,15 @@ def main():
         tables = sorted(f.stem for f in DATA_DIR.glob("TB.*.DT.json")) if args.table == "all" else [args.table]
         old = [problem for table_id in tables for problem in stale(table_id)]
         if old:  # 그래프를 지우기 전에 멈춘다
-            raise SystemExit("이전 형식의 변환 결과입니다. convert를 다시 실행한 뒤 넣으세요 (그래프는 바꾸지 않았습니다):\n  "
-                             + "\n  ".join(old))
+            raise SystemExit(f"{OLD_FORMAT} (그래프는 바꾸지 않았습니다):\n  " + "\n  ".join(old))
         failures = []
         for i, table_id in enumerate(tables):  # 표 전체를 넣은 뒤 검증 결과를 한꺼번에 알린다
             failures += load(table_id, args.reset and i == 0)
         if failures:
             raise SystemExit("검증 실패:\n  " + "\n  ".join(failures))
     else:
+        if not args.from_graph and stale(args.table):
+            raise SystemExit(f"{OLD_FORMAT}:\n  " + "\n  ".join(stale(args.table)))
         table = table_from_graph(args.table) if args.from_graph else json.loads((DATA_DIR / f"{args.table}.json").read_text())
         if args.cases:
             passed = 0

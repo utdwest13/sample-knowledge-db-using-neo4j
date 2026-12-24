@@ -12,7 +12,6 @@
     python scripts/dak_decision_table.py load --table TB.E4.7.DT --reset  # Neo4j 필요
     python scripts/dak_decision_table.py convert --table all       # 결정표 전체
     python scripts/dak_decision_table.py load --table all --reset  # 변환한 표 전체
-    python scripts/dak_decision_table.py link                      # 표를 부르는 행위만 다시 이음 (load 끝에도 실행됨)
 
 모델:
     (:Rule)-[:PART_OF]->(:DecisionTable)-[:DERIVED_FROM]->(:Source)
@@ -23,9 +22,13 @@
     (:Class:Observable)-[:HAS_OPTION]->(:Class:Finding)-[:SAME_AS]->(:ExternalConcept)
     질문(무엇을 확인하나)과 값은 모두 :Class이고, 범주 레이블(:Observable / :Finding)로만 나눈다.
     질문인지 값인지는 ATTRIBUTE / VALUE 관계가 정한다.
+    ID만으로는 노드가 정해지지 않는다. 원본에서 항목과 선택지가 ID를 함께 쓰는 곳이 있어(TB.E3.4.DE.3) 노드를 찾을 때
+    범주 레이블까지 본다. 항목 자체에도 표준 코드(SNOMED CT, LOINC)가 있으면 SAME_AS로 잇는다.
+    (:Observable)-[:IS_A]->(:Observable)   같은 항목의 1차·2차 검사를 견주는 표(TB.C16.4.DT)는 차례마다 항목을 따로 세우고
+    사전의 원래 항목으로 잇는다 (on_occasion, not_in_dictionary). 하나로 두면 한 환자의 두 값이 섞인다.
     (:Term)-[:DESCRIBES]->(:Class)   이름은 Term이 가진다. 한국어 이름도 Term으로 붙인다
 display는 원문 표기 그대로다. RuleCondition의 display는 적재할 때 관계에서 조립한 표시용 문장이며,
-판단에는 쓰지 않는다.
+판단에는 쓰지 않는다. Rule의 guidance는 원문의 줄바꿈을 남긴다 (norm_lines). 용량 안내처럼 줄로 나뉜 글을 그대로 보여 주기 위해서다.
     (:Rule)-[:ACTION {order}]->(:RuleAction {display, value})   규칙의 행위 하나. display는 원문 문구
     (:RuleAction)-[:ACTION_TYPE]->(:Class:Action)   행위의 유형 (동사)
     (:RuleAction)-[:OBJECT]->(:Class)               대상. 데이터 사전에 있으면 :Observable, 없으면 :Object
@@ -41,7 +44,11 @@ display는 원문 표기 그대로다. RuleCondition의 display는 적재할 때
     같은 규칙의 제안에서 가져온다. 후보로 정하지 못해 같은 표의 다른 제안에서 가져온 항목은 OBJECT 관계에
     basis '같은 표'를 남긴다. 사전에 없는 후보 이름은 임시 선택지(not_in_dictionary)로 세우고,
     사람이 짝지으면(option_pairs.json) 그 선택지로 잇는다 (resolve_choices).
-    한 행에 행위가 여럿일 수 있어 행위마다 노드를 세운다. 동사·대상 분해는 사람이 붙인 초안이다(action_parts.json).
+    한 행에 행위가 여럿일 수 있어 행위마다 노드를 세운다. 문구에서 기계적으로 나눌 수 있는 값 지정·제안·선택만
+    구조로 두고, 그 밖의 행위는 원문 문구(display)로 둔다.
+    [보류, 2026-12-25] 아래 Recommend와 구체화(RuleRefinement)는 손으로 나눠 적은 초안(action_parts.json, 임상 검토 전)이
+    있을 때만 만들어진다. 그 파일은 지금 없고 다시 만들지 않기로 해서, 그래프에는 이 구조가 없다. 코드는 파일이 없으면
+    이 부분을 건너뛴다 (docs/profiles/clinical.md '쓰임과 구조화 범위').
     시스템이 의료진에게 권고하는 문구("Recommend to the health worker to …")는 유형이 Recommend이고, 권고받는 행위를
     RuleAction으로 세워 OBJECT로 가리킨다. 안쪽 행위는 규칙에 ACTION으로 붙지 않는다. 규칙이 하게 하는 행위가 아니라
     그 행위가 다루는 행위이기 때문이며, 평가기와 예약된 유형의 검증은 규칙에 직접 붙은 행위만 본다.
@@ -57,10 +64,9 @@ display는 원문 표기 그대로다. RuleCondition의 display는 적재할 때
     REFINEMENT는 RuleRefinement만 가리키고, 그 attribute와 operator가 목록 안이며 값(Class)이 정확히 하나다. '대상'을
     보는 구체화이면 그 행위에 Class인 대상이 있다. RuleRefinement는 RuleAction 한 곳에만 붙는다. RuleAction에는
     CONDITION이 붙지 않고, 규칙의 조건은 RuleCondition이며 Rule 한 곳에만 붙고 항목(ATTRIBUTE)이 정확히 하나다.
-    (:DecisionTable)-[:TRIGGER {basis}]->(:RuleAction)   이 표를 부르는 행위. 여럿이면 그중 하나만 실행돼도 표를 쓴다
-    표의 Trigger 칸은 그 표가 쓰이는 활동(ID + 이름)이고 t.trigger에 원문 그대로 둔다. 다른 표의 행위 문구가
-    그 활동 이름과 같으면 basis '이름 일치'로, 문구가 달라 직접 짝지은 것(trigger_pairs.json, 초안)은
-    basis '짝지음'으로 잇는다 (link_triggers).
+    표의 Trigger 칸은 그 표가 쓰이는 활동(ID + 이름)이고 t.trigger에 원문 그대로 둔다. 그 활동과 표를 잇는
+    (:Activity)-[:TRIGGER]->(:DecisionTable)은 업무 과정을 넣을 때 만든다 (dak_workflow.py). 여기서는 만들지 않는다.
+    표를 지우고 다시 넣으면(--reset) 그 관계도 지워지므로 dak_workflow.py load를 다시 실행한다.
 조건이 "무엇을 보는지"는 ATTRIBUTE 관계로만 나타낸다 (Condition에 이름을 복사하지 않는다).
 평가(eval)는 아는 사실만으로 말할 수 있는 것을 세 가지로 돌려준다: 확정된 규칙(rules), 후보 규칙(candidate_rules,
 규칙마다 기다리는 조건 waiting), 필요한 정보(missing). 조건이 필수인지 선택인지는 가리지 않는다 (evaluate).
@@ -88,12 +94,12 @@ TERMS_KO_JSON = DATA_DIR / "terms_ko.json"  # {"요소 ID": [대표 이름, 동�
 # 행위를 더 구체적으로 만드는 말(제외 등)은 "refinements": [{"attribute": "대상", "operator": "NOT_IS_A", "value": Class 이름, "text": 원문 구절}]
 ACTION_PARTS_JSON = DATA_DIR / "action_parts.json"
 DEFAULTS_JSON = DATA_DIR / "defaults_when_missing.json"  # {"요소 label": 기본값}. 임상 검토가 필요한 가정
-# 표를 부르는 행위 중 이름으로 맞지 않는 것. 직접 짝지은 초안
-# {"pairs": [{"table": 행위가 있는 표, "action": 행위 원문, "triggers": 부르는 표}], "typos": {"원문 오타": "바른 문구"}}
-TRIGGER_PAIRS_JSON = DATA_DIR / "trigger_pairs.json"
 # 제안 문구의 후보 중 사전의 선택지와 이름이 다른 것. 직접 짝지은 초안. 값이 null이면 아직 짝짓지 않은 것
 # {"항목 label": {"원문의 후보 이름": "사전의 선택지 label" 또는 null}}
 OPTION_PAIRS_JSON = DATA_DIR / "option_pairs.json"
+
+# 같은 항목을 두 번 보는 표(TB.C16.4.DT)는 몇 번째 검사인지를 칸 제목에만 적는다: "… (1st test)", "… (2nd test)"
+OCCASION = re.compile(r"\((1st|2nd) test\)")
 
 OUTPUT_COLUMNS = {"Output type", "Action", "Guidance", "Annotations", "Reference(s)"}
 OPERATORS = {"=": "=", "!=": "!=", "<": "<", ">": ">", "≥": ">=", "≤": "<=", ">=": ">=", "<=": "<="}
@@ -108,8 +114,21 @@ def norm(text):
     return re.sub(r"\s+", " ", str(text)).strip()
 
 
+def norm_lines(text):
+    """줄마다 공백을 정리하되 줄바꿈은 남긴다. 빈 줄은 뺀다. 의료진에게 그대로 보여 주는 글(Guidance)에 쓴다."""
+    return "\n".join(line for line in map(norm, str(text).splitlines()) if line)
+
+
 def key(text):
     return norm(text).lower()
+
+
+def cell_text(value):
+    """사전의 칸 값을 글자로 바꾼다. 엑셀이 코드를 숫자로 저장하면 SNOMED CT 코드가 '387410004.0'처럼 읽히므로
+    정수인 실수는 정수로 적는다. 2**53 이상은 엑셀에서 이미 자릿수가 깨진 값이라 그대로 두어 코드로 쓰이지 않게 한다."""
+    if isinstance(value, float) and value.is_integer() and abs(value) < 2 ** 53:
+        value = int(value)
+    return norm(value)
 
 
 # ---------------------------------------------------------------- convert
@@ -505,14 +524,16 @@ def resolve_choices(rules, dictionary, element, pairs, notes):
     return counts
 
 
-def load_dictionary():
-    """데이터 사전에서 요소와 선택지를 읽는다. 키는 소문자 label."""
+def dictionary_items():
+    """데이터 사전의 항목을 시트에 나오는 순서대로 낸다. 선택지는 그 항목의 options에 담는다.
+    같은 항목이 여러 시트에 나오면 여러 번 나온다. 선택지 행의 표시("Input option")가 빠지고 자료형도 비어 있는
+    행(예: 'Risk of MDR-TB'의 High, Low)은 바로 위 항목의 선택지로 읽고 unmarked_option으로 표시한다."""
     import openpyxl
 
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         wb = openpyxl.load_workbook(DICT_XLSX)
-    elements = {}
+    found = []
     for ws in wb:
         rows = list(ws.iter_rows(values_only=True))
         if not rows or not rows[0] or "Data element ID" not in [norm(c) for c in rows[0] if c]:
@@ -521,8 +542,8 @@ def load_dictionary():
         col = {name: next((i for i, h in enumerate(head) if h.startswith(name)), None) for name in (
             "Data element ID", "Data element label", "Description", "Multiple choice", "Data type",
             "Calculation", "Required", "Systematized Nomenclature", "SNOMED GPS preferred", "SNOMED GPS relationship",
-            "Logical Observation", "LOINC version 2.73 long")}
-        get = lambda r, name: norm(r[col[name]]) if col[name] is not None and r[col[name]] is not None else None
+            "Logical Observation", "LOINC version 2.73 long", "LOINC version 2.73 relationship")}
+        get = lambda r, name: cell_text(r[col[name]]) if col[name] is not None and r[col[name]] is not None else None
         current = None
         for r in rows[1:]:
             de_id, label, choice = get(r, "Data element ID"), get(r, "Data element label"), get(r, "Multiple choice")
@@ -530,15 +551,42 @@ def load_dictionary():
                 continue
             item = {"id": de_id, "label": label, "definition": get(r, "Description"), "sheet": ws.title,
                     "snomed": get(r, "Systematized Nomenclature"), "snomed_display": get(r, "SNOMED GPS preferred"),
-                    "snomed_relationship": get(r, "SNOMED GPS relationship"), "loinc": get(r, "Logical Observation")}
-            if (choice or "").lower().startswith("input option"):
+                    "snomed_relationship": get(r, "SNOMED GPS relationship"), "loinc": get(r, "Logical Observation"),
+                    "loinc_display": get(r, "LOINC version 2.73 long"),
+                    "loinc_relationship": get(r, "LOINC version 2.73 relationship")}
+            unmarked = not choice and not get(r, "Data type")
+            if unmarked:
+                item["unmarked_option"] = True
+            if unmarked or (choice or "").lower().startswith("input option"):
                 if current:
                     current["options"].append(item)
                 continue
             current = {**item, "data_type": get(r, "Data type"), "multiple": choice == "Select all that apply",
                        "calculation": get(r, "Calculation"), "required": get(r, "Required"), "options": []}
-            elements.setdefault(match_key(label), current)
+            found.append(current)
+    return found
+
+
+def load_dictionary():
+    """데이터 사전에서 요소와 선택지를 읽는다. 키는 소문자 label."""
+    elements = {}
+    for item in dictionary_items():
+        elements.setdefault(match_key(item["label"]), item)
     return elements
+
+
+def code_rows(items, options):
+    """항목과 선택지에 적힌 표준 코드를 (개념 ID, 항목/선택지, 체계, 코드) 행으로 편다. 형식이 맞지 않는 값은 뺀다
+    (엑셀이 숫자로 저장해 자릿수가 깨진 SNOMED CT 코드 등). 원본에서 항목과 선택지가 ID를 함께 쓰는 곳이 있어
+    (TB.E3.4.DE.3) ID만으로는 어느 쪽의 코드인지 가릴 수 없다."""
+    rows = []
+    for category, c in [("Observable", i) for i in items] + [("Finding", o) for o in options]:
+        for system, field, pattern in (("SNOMED CT", "snomed", r"\d{6,18}"), ("LOINC", "loinc", r"(LA|LP)?\d+-\d")):
+            code = norm(c.get(field) or "")
+            if re.fullmatch(pattern, code):
+                rows.append({"id": c["id"], "category": category, "system": system, "code": code, "display": c.get(f"{field}_display"),
+                             "relationship": c.get(f"{field}_relationship")})
+    return rows
 
 
 def decision_sheets():
@@ -598,6 +646,18 @@ def convert(table_id):
         used[found["id"]] = found
         return found
 
+    def on_occasion(base, column):
+        """칸 제목이 몇 번째 검사인지 말하면 그 차례의 항목을 돌려준다. 사전에 없는 항목이라 not_in_dictionary로 표시하고,
+        선택지는 원래 항목의 것을 함께 쓰며, 원래 항목을 IS_A로 가리킨다(base_id)."""
+        m = OCCASION.search(column)
+        if not m:
+            return base
+        used.pop(base["id"], None)
+        item = {**{k: base[k] for k in ("definition", "sheet", "data_type", "multiple", "options")},
+                "id": f"{base['id']}.{m[1]}", "label": f"{base['label']} ({m[1]} test)", "calculation": None,
+                "required": None, "not_in_dictionary": True, "base_id": base["id"]}
+        return used.setdefault(item["id"], item)
+
     for r in rows[header_at + 1:]:
         rule_id = norm(r[0]) if r[0] else ""
         if not rule_id.startswith(decision_id):
@@ -613,7 +673,7 @@ def convert(table_id):
                 parsed = parse_condition(part, part_notes)
                 notes.extend(f"{rule_id}: {n}" for n in part_notes)
                 for c in parsed:
-                    de = element(c.pop("attribute"), rule_id)
+                    de = on_occasion(element(c.pop("attribute"), rule_id), column)
                     options = {match_key(o["label"]): o for o in de["options"]}
                     value_ids = None
                     if isinstance(c["value"], str) and options:
@@ -658,7 +718,7 @@ def convert(table_id):
             "modality": MODALITY_UNSPECIFIED, "evidence_certainty": None, "output_type": output_type,
             "conditions": conditions, "sets": sets, "actions": actions,
             "action_text": norm(action),
-            "guidance": norm(cells.get("Guidance") or ""), "annotations": str(cells.get("Annotations") or "").strip(),
+            "guidance": norm_lines(cells.get("Guidance") or ""), "annotations": str(cells.get("Annotations") or "").strip(),
             "reference": str(cells.get("Reference(s)") or "").strip(), "status": "초안",
         })
     choice_counts = resolve_choices(rules, dictionary, element, option_pairs, notes)
@@ -940,6 +1000,15 @@ def table_from_graph(table_id):
 
 # ---------------------------------------------------------------- load
 
+CODE_QUERY = """
+    UNWIND $codes AS k
+    MATCH (c:Class {id:k.id}) WHERE k.category IN labels(c)
+    MERGE (x:ExternalConcept {system:k.system, code:k.code})
+      ON CREATE SET x.example = $tag
+      SET x.display = coalesce(k.display, x.display)
+    MERGE (c)-[s:SAME_AS]->(x) SET s.relationship = k.relationship
+    """
+
 LOAD_QUERIES = [
     # 출처와 판단표
     """
@@ -955,8 +1024,8 @@ LOAD_QUERIES = [
     # 표가 나중에 들어와도 거짓으로 덮어쓰지 않는다
     """
     UNWIND $table.data_elements AS de
-    MERGE (d:Class {id:de.id})
-      SET d:Observable, d.status = '초안', d.display = de.display, d.definition = de.definition, d.data_type = de.data_type, d.multiple = de.multiple,
+    MERGE (d:Class:Observable {id:de.id})
+      SET d.status = '초안', d.display = de.display, d.definition = de.definition, d.data_type = de.data_type, d.multiple = de.multiple,
           d.calculation = de.calculation, d.derived = coalesce(d.derived, false) OR coalesce(de.derived, false),
           d.default_when_missing = de.default_when_missing, d.not_in_dictionary = de.not_in_dictionary, d.example = $tag
       REMOVE d.label
@@ -971,17 +1040,22 @@ LOAD_QUERIES = [
     """
     UNWIND $options AS opt
     MATCH (d:Observable {id:opt.de_id})
-    MERGE (c:Class {id:opt.id})
-      SET c:Finding, c.display = opt.label, c.definition = opt.definition, c.status = '초안',
+    MERGE (c:Class:Finding {id:opt.id})
+      SET c.display = opt.label, c.definition = opt.definition, c.status = '초안',
           c.not_in_dictionary = opt.not_in_dictionary, c.example = $tag
     MERGE (d)-[:HAS_OPTION]->(c)
     MERGE (t:Term {id:'T-' + opt.id})
       SET t.text = opt.label, t.lang = 'en', t.type = 'preferred', t.example = $tag
     MERGE (t)-[:DESCRIBES]->(c)
-    FOREACH (_ IN CASE WHEN opt.snomed IS NULL THEN [] ELSE [1] END |
-      MERGE (x:ExternalConcept {system:'SNOMED CT', code:opt.snomed})
-        SET x.display = opt.snomed_display, x.example = $tag
-      MERGE (c)-[s:SAME_AS]->(x) SET s.relationship = opt.snomed_relationship)
+    """,
+    # 표준 코드 (항목과 선택지). dak_dictionary.py도 같은 질의를 쓴다
+    CODE_QUERY,
+    # 차례가 붙은 항목(1차, 2차 검사)은 원래 항목의 일종
+    """
+    UNWIND $table.data_elements AS de
+    WITH de WHERE de.base_id IS NOT NULL
+    MATCH (d:Observable {id:de.id}), (b:Observable {id:de.base_id})
+    MERGE (d)-[:IS_A]->(b)
     """,
     # 규칙
     """
@@ -1009,7 +1083,7 @@ LOAD_QUERIES = [
     UNWIND $conditions AS c
     MATCH (cn:RuleCondition {id:c.id})
     UNWIND c.value_ids AS value_id
-    MATCH (v:Class {id:value_id})
+    MATCH (v:Finding {id:value_id})
     MERGE (cn)-[:VALUE]->(v)
     """,
     # 조건의 표시용 문장: 항목 display + 연산자 + 값. 관계에서 조립하며 판단에는 쓰지 않는다
@@ -1078,7 +1152,7 @@ LOAD_QUERIES = [
     UNWIND $steps AS s
     MATCH (st:RuleAction {id:s.id})
     UNWIND s.value_ids AS value_id
-    MATCH (v:Class {id:value_id})
+    MATCH (v:Finding {id:value_id})
     MERGE (st)-[:VALUE]->(v)
     """,
     # 행위의 구체화: 그 행위를 더 구체적으로 만든다 (제외 등). 조건과 달리 항목(ATTRIBUTE)이 아니라 행위의 자리(attribute 속성)를 본다
@@ -1237,10 +1311,8 @@ def load(table_id, reset):
                                "source_text": c["source_text"]})
     for de in table["data_elements"]:
         for o in de["options"]:
-            snomed = (o.get("snomed") or "").strip()
-            options.append({"definition": None, "snomed_display": None, "snomed_relationship": None,
-                            "not_in_dictionary": None, **o, "de_id": de["id"],
-                            "snomed": snomed if snomed.isdigit() else None})
+            options.append({"definition": None, "not_in_dictionary": None, **o, "de_id": de["id"]})
+    codes = code_rows(table["data_elements"], options)
     steps = [row for rule in table["rules"] for st in rule["actions"] for row in step_rows(st, rule_id=rule["id"])]
     nested = [s for s in steps if s["parent_id"]]
     refinements = [
@@ -1258,12 +1330,16 @@ def load(table_id, reset):
         for label in ("DecisionTable", "RuleAction", "RuleCondition", "RuleRefinement"):
             session.run(f"CREATE CONSTRAINT {label.lower()}_id IF NOT EXISTS FOR (n:{label}) REQUIRE n.id IS UNIQUE")
         for query in LOAD_QUERIES:
-            session.run(query, table=table, conditions=conditions, options=options, steps=steps,
+            session.run(query, table=table, conditions=conditions, options=options, steps=steps, codes=codes,
                         refinements=refinements, source_id=SOURCE_ID, tag=EXAMPLE_TAG).consume()
         for name, query in CHECK_QUERIES.items():
             bad = session.run(query, id=table_id, **CHECK_PARAMS).single()["ids"]
             if bad:
                 failures.append(f"{table_id}: {name} {len(bad)}건 {bad[:5]}")
+        for de in table["data_elements"]:
+            if de.get("base_id") and not session.run("MATCH (:Observable {id:$i})-[:IS_A]->(b:Observable {id:$b}) RETURN b",
+                                                     i=de["id"], b=de["base_id"]).single():
+                failures.append(f"{table_id}: {de['id']}의 원래 항목 {de['base_id']}이 그래프에 없음 (그 항목을 쓰는 표를 먼저 넣기)")
         linked = session.run("""
             MATCH (:DecisionTable {id:$id})<-[:PART_OF]-(:Rule)-[:ACTION]->(:RuleAction)-[x:VALUE]->()
             RETURN count(x) AS n""", id=table_id).single()["n"]
@@ -1285,124 +1361,13 @@ def load(table_id, reset):
     return failures
 
 
-# ---------------------------------------------------------------- link
-
-BASIS_NAME, BASIS_PAIRED = "이름 일치", "짝지음"  # TRIGGER를 이은 근거
-
-# TRIGGER 검증. 첫 두 가지는 예제와 상관없이 그래프 전체를 본다
-TRIGGER_CHECKS = {
-    "DecisionTable에서 RuleAction으로 가지 않는 TRIGGER": """
-        MATCH (a)-[:TRIGGER]->(b)
-        WHERE NOT a:DecisionTable OR NOT b:RuleAction
-        RETURN collect(coalesce(a.id, '?') + ' → ' + coalesce(b.id, '?')) AS ids""",
-    "basis가 없거나 목록 밖인 TRIGGER": """
-        MATCH (t)-[x:TRIGGER]->(a)
-        WHERE x.basis IS NULL OR NOT x.basis IN $bases
-        RETURN collect(coalesce(t.id, '?') + ' → ' + coalesce(a.id, '?')) AS ids""",
-    "자기 표의 행위를 가리키는 TRIGGER": """
-        MATCH (t:DecisionTable)-[:TRIGGER]->(a:RuleAction)<-[:ACTION]-(:Rule)-[:PART_OF]->(t)
-        RETURN collect(a.id) AS ids""",
-    "표 둘 이상이 가리키는 RuleAction": """
-        MATCH (t:DecisionTable)-[:TRIGGER]->(a:RuleAction)
-        WITH a, count(t) AS tables WHERE tables > 1
-        RETURN collect(a.id) AS ids""",
-}
+# ---------------------------------------------------------------- trigger
 
 
 def activity_of(trigger):
-    """Trigger 칸("TB.E6. Determine the TPT regimen")을 활동 ID와 활동 이름으로 나눈다."""
+    """Trigger 칸("TB.E6. Determine the TPT regimen")을 활동 ID와 활동 이름으로 나눈다. dak_workflow.py가 쓴다."""
     m = re.match(r"([A-Z]+\.[A-Z]\d+(?:\.\d+)*)\.?\s+(.+)", norm(trigger or ""))
     return (m[1], m[2]) if m else (None, norm(trigger or ""))
-
-
-def name_key(text):
-    """활동 이름과 행위 문구를 견줄 때 쓰는 키: match_key에 더해 관사(the, a, an)와 끝의 마침표를 무시한다."""
-    return norm(re.sub(r"\b(the|an|a)\b", " ", match_key(text))).rstrip(". ")
-
-
-def alternatives(display):
-    """택일 문구(["A" OR "B"])는 선택지 문구들을, 그 밖의 문구는 자신 하나를 돌려준다."""
-    if display.startswith("[") and display.endswith("]") and re.search(r'"\s+OR\s+"', display):
-        return re.findall(r'"([^"]+)"', display)
-    return [display]
-
-
-def link_triggers():
-    """표를 부르는 행위를 찾아 (:DecisionTable)-[:TRIGGER {basis}]->(:RuleAction)으로 잇는다.
-
-    표의 Trigger 칸은 그 표가 쓰이는 활동(ID + 이름)이고, 어느 규칙이 그 표를 부르는지는 적혀 있지 않다.
-    그래서 다른 표의 행위 문구를 활동 이름과 견준다.
-      - 이름 일치: 문구가 활동 이름과 같다 (대소문자·관사·끝 마침표 차이 무시, 원문 오타는 교정표로 맞춤).
-        택일 문구는 선택지 하나가 같으면 그 RuleAction을 잇는다. 묶음을 나누기 전이라 묶음 전체를 가리킨다.
-      - 짝지음: 문구가 달라 사람이 뜻을 보고 짝지었다 (trigger_pairs.json, 초안). 같은 문구가 표에 따라
-        다른 표를 부르므로 문구만이 아니라 (행위가 있는 표, 문구)로 짝짓는다.
-    자기 표 안의 행위는 그 활동 자체를 말하므로 잇지 않는다. 그래프에 있는 표만 다루며, 이 예제의 TRIGGER를
-    모두 지우고 다시 만든다. 돌려주는 것: 검증 실패 목록.
-    """
-    from snomed_common import get_driver
-
-    spec = json.loads(TRIGGER_PAIRS_JSON.read_text()) if TRIGGER_PAIRS_JSON.exists() else {}
-    typos = {norm(wrong): norm(right) for wrong, right in spec.get("typos", {}).items()}
-    failures, notes = [], []
-    with get_driver() as driver, driver.session() as session:
-        tables = session.run(
-            "MATCH (t:DecisionTable {example:$tag}) RETURN t.id AS id, t.trigger AS trigger ORDER BY t.id",
-            tag=EXAMPLE_TAG).data()
-        actions = session.run("""
-            MATCH (t:DecisionTable {example:$tag})<-[:PART_OF]-(:Rule)-[:ACTION]->(a:RuleAction)
-            RETURN t.id AS table, a.id AS id, a.display AS display ORDER BY a.id""", tag=EXAMPLE_TAG).data()
-        by_name = {}  # 활동 이름 키 → 그 활동의 표
-        for t in tables:
-            activity, name = activity_of(t["trigger"])
-            if activity is None or f"{activity}.DT" != t["id"]:
-                notes.append(f"{t['id']}: Trigger의 활동 ID가 표 ID와 다름 ({t['trigger']!r})")
-            by_name.setdefault(name_key(name), []).append(t["id"])
-        failures += [f"활동 이름이 같은 표가 둘 이상: {ids}" for ids in by_name.values() if len(ids) > 1]
-        links, own = {}, Counter()  # (부르는 표, RuleAction ID) → basis / 자기 표 안에서 이름이 같은 행위
-        for a in actions:
-            for phrase in alternatives(a["display"]):
-                for target in by_name.get(name_key(typos.get(phrase, phrase)), []):
-                    if target == a["table"]:
-                        own[(target, phrase)] += 1
-                    else:
-                        links[(target, a["id"])] = BASIS_NAME
-        loaded = {t["id"] for t in tables}
-        for pair in spec.get("pairs", []):
-            if pair["table"] not in loaded or pair["triggers"] not in loaded:
-                continue  # 표 일부만 넣은 그래프
-            hits = [a for a in actions if a["table"] == pair["table"] and a["display"] == norm(pair["action"])]
-            if not hits:
-                failures.append(f"짝지은 문구가 그 표에 없음: {pair['table']} {pair['action']!r}")
-            for a in hits:
-                links.setdefault((pair["triggers"], a["id"]), BASIS_PAIRED)
-        rows = [{"table": table, "action": action, "basis": basis} for (table, action), basis in sorted(links.items())]
-        with session.begin_transaction() as tx:  # 지우기와 다시 만들기를 한 번에. 중간에 실패하면 이전 상태로 남는다
-            tx.run("MATCH (:DecisionTable {example:$tag})-[x:TRIGGER]->() DELETE x", tag=EXAMPLE_TAG).consume()
-            tx.run("""
-                UNWIND $rows AS row
-                MATCH (t:DecisionTable {id:row.table}), (a:RuleAction {id:row.action})
-                MERGE (t)-[x:TRIGGER]->(a)
-                  SET x.basis = row.basis""", rows=rows).consume()
-            tx.commit()
-        for name, query in TRIGGER_CHECKS.items():
-            bad = session.run(query, bases=[BASIS_NAME, BASIS_PAIRED]).single()["ids"]
-            if bad:
-                failures.append(f"{name} {len(bad)}건 {bad[:5]}")
-        created = session.run("MATCH (:DecisionTable {example:$tag})-[x:TRIGGER]->() RETURN count(x) AS n",
-                              tag=EXAMPLE_TAG).single()["n"]
-    if created != len(rows):
-        failures.append(f"TRIGGER {len(rows)}개를 만들려 했는데 그래프에는 {created}개")
-    table_of = {a["id"]: a["table"] for a in actions}
-    by_basis = Counter(row["basis"] for row in rows)
-    flows = Counter((row["table"], table_of[row["action"]], row["basis"]) for row in rows)
-    print(f"TRIGGER {created}개 ({BASIS_NAME} {by_basis[BASIS_NAME]}, {BASIS_PAIRED} {by_basis[BASIS_PAIRED]})")
-    for (target, source, basis), count in sorted(flows.items()):
-        print(f"  {target} ← {source}의 행위 {count}개 ({basis})")
-    print(f"  TRIGGER가 없는 표: {', '.join(sorted(loaded - {row['table'] for row in rows})) or '없음'}")
-    notes += [f"{table}: 자기 표 안의 행위 {phrase!r} {count}개는 잇지 않음" for (table, phrase), count in sorted(own.items())]
-    for n in notes:
-        print(f"  주의: {n}")
-    return failures
 
 
 # ---------------------------------------------------------------- main
@@ -1410,7 +1375,7 @@ def link_triggers():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("command", choices=["convert", "load", "link", "eval"])
+    parser.add_argument("command", choices=["convert", "load", "eval"])
     parser.add_argument("--table", default="TB.E4.7.DT", help="표 ID. convert와 load는 all도 받는다")
     parser.add_argument("--case", help="상황 값 JSON (데이터 요소 label 또는 ID: 값)")
     parser.add_argument("--cases", help="상황 목록 JSON 파일 [{name, case, expect}]. expect는 처음 확정된 규칙의 ID 또는 status. "
@@ -1435,11 +1400,6 @@ def main():
         failures = []
         for i, table_id in enumerate(tables):  # 표 전체를 넣은 뒤 검증 결과를 한꺼번에 알린다
             failures += load(table_id, args.reset and i == 0)
-        failures += link_triggers()  # 표와 표를 잇는 일은 표가 모두 들어간 뒤에 한다
-        if failures:
-            raise SystemExit("검증 실패:\n  " + "\n  ".join(failures))
-    elif args.command == "link":
-        failures = link_triggers()
         if failures:
             raise SystemExit("검증 실패:\n  " + "\n  ".join(failures))
     else:

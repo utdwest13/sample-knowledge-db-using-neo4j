@@ -9,6 +9,8 @@
     표가 정한 값으로 분기를 대신 고르지 않는다.
   - 병렬 분기는 나가는 길을 모두 간다. 하위 과정은 안으로 들어가며, 묶음은 안의 활동을 모두 거친다.
   - 이미 지난 활동으로 돌아오면(되풀이, 합류) 그 길은 거기서 그친다.
+  - 일정표를 쓰는 활동(TB.D14)은 평가하지 않고 지났다는 것만 알린다(schedules). 판단 활동인데 판단표도 일정표도
+    이어져 있지 않으면 멈춘다. 도착지가 미확정인 순서(NEXT.unconfirmed)를 지나면 unconfirmed에 적는다.
 
 표가 정한 값(Set)은 환자 값에 더해 뒤의 표로 넘긴다. 입력으로 받은 값은 덮어쓰지 않고, 어긋나면 conflicts에 적는다.
 후보 중에서 고르는 값(선별 알고리즘, 레지멘)은 사람이 골라 입력에 넣어야 뒤의 표가 진행된다.
@@ -42,15 +44,27 @@ def load_graph():
         nodes = {r["n"]["id"]: {**r["n"], "parent": r["parent"]} for r in session.run(
             "MATCH (n:Activity {example:$tag})-[:PART_OF]->(p) RETURN properties(n) AS n, p.id AS parent", tag=TAG).data()}
         flows = session.run("MATCH (a:Activity {example:$tag})-[x:NEXT]->(b:Activity) "
-                            "RETURN a.id AS `from`, b.id AS to, x.when AS when ORDER BY a.id, b.id", tag=TAG).data()
+                            "RETURN a.id AS `from`, b.id AS to, x.when AS when, coalesce(x.unconfirmed, false) AS unconfirmed "
+                            "ORDER BY a.id, b.id", tag=TAG).data()
         table_of = {r["activity"]: r["table"] for r in session.run(
             "MATCH (a:Activity)-[:TRIGGER]->(t:DecisionTable) RETURN a.id AS activity, t.id AS table")}
+        schedule_of = {r["activity"]: r["schedule"] for r in session.run(
+            "MATCH (a:Activity)-[:TRIGGER]->(t:Schedule) RETURN a.id AS activity, t.id AS schedule")}
     if not table_ids:
         raise SystemExit("그래프에 판단표가 없습니다. 먼저 dak_decision_table.py load --table all을 실행하세요.")
     if not nodes:
         raise SystemExit("그래프에 과정이 없습니다. 먼저 dak_workflow.py load를 실행하세요.")
+    unlinked(nodes, table_of, schedule_of)
     tables = {table_id: table_from_graph(table_id) for table_id in table_ids}
-    return tables, nodes, flows, table_of
+    return tables, nodes, flows, {**table_of, **schedule_of}
+
+
+def unlinked(nodes, table_of, schedule_of=()):
+    """판단 활동인데 판단표도 일정표도 이어져 있지 않으면 멈춘다. 판단표만 다시 넣으면(--reset) TRIGGER가 지워진다."""
+    lost = sorted(i for i, n in nodes.items() if n["kind"] == DECISION and i not in table_of and i not in schedule_of)
+    if lost:
+        raise SystemExit(f"판단 활동에 판단표가 이어져 있지 않습니다: {', '.join(lost)}. "
+                         "판단표를 다시 넣은 뒤에는 dak_schedule.py load와 dak_workflow.py load를 다시 실행하세요.")
 
 
 def to_state(tables, case):
@@ -90,12 +104,23 @@ def run(tables, nodes, flows, table_of, case, start, answers=None):
     for node in nodes.values():
         children[node["parent"]].append(node["id"])
 
-    path, steps, stopped, ended, conflicts = [], [], [], [], []
+    path, steps, stopped, ended, conflicts, schedules, unconfirmed = [], [], [], [], [], [], []
     seen, queue = set(), deque([start])
+
+    def take(taken):
+        """지나가는 순서들의 도착지를 돌려준다. 도착지가 원본만으로 정해지지 않은 순서(unconfirmed)는 적어 둔다."""
+        for f in taken:
+            item = {"from": f["from"], "to": f["to"], "when": f["when"]}
+            if f.get("unconfirmed") and item not in unconfirmed:
+                unconfirmed.append(item)
+        return [f["to"] for f in taken]
 
     def judge(node_id):
         table_id = table_of.get(node_id)
-        if table_id is None:  # 표 아이콘은 있지만 판단표로 넣지 않은 활동 (일정표 TB.D14.S)
+        if table_id is None:  # 연결이 끊긴 판단 활동을 조용히 지나가지 않는다
+            raise SystemExit(f"판단 활동 {node_id}에 판단표가 이어져 있지 않습니다. dak_workflow.py load를 다시 실행하세요.")
+        if table_id not in tables:  # 일정표. 날짜 계산식이 글로만 있어 평가하지 않고, 지났다는 것만 알린다
+            schedules.append({"schedule": table_id, "activity": node_id, "title": nodes[node_id]["display"]})
             return
         result = evaluate(tables[table_id], {e: state[e] for e in elements[table_id] if e in state})
         steps.append({"table": table_id, "activity": node_id, "title": nodes[node_id]["display"], **result})
@@ -123,7 +148,7 @@ def run(tables, nodes, flows, table_of, case, start, answers=None):
                 stopped.append({"gateway": node_id, "question": node["display"], "answer": answer, "options": options})
                 return []
             path[-1]["answer"] = chosen[0]["when"]
-            return [chosen[0]["to"]]
+            return take(chosen)
         if kind == DECISION:
             judge(node_id)
         if kind in CONTAINERS:
@@ -135,9 +160,9 @@ def run(tables, nodes, flows, table_of, case, start, answers=None):
                     visit(child)
         if kind == END:
             if node["parent"] in nodes:  # 하위 과정의 끝이면 하위 과정 다음으로
-                return [f["to"] for f in outgoing[node["parent"]]]
+                return take(outgoing[node["parent"]])
             ended.append(node_id)
-        return [f["to"] for f in outs]
+        return take(outs)
 
     while queue:
         node_id = queue.popleft()
@@ -151,6 +176,8 @@ def run(tables, nodes, flows, table_of, case, start, answers=None):
     return {
         "path": path,
         "steps": steps,
+        "schedules": schedules,
+        "unconfirmed": unconfirmed,
         "stopped_at": stopped,
         "ended": ended,
         "derived": [{"attribute": labels[e], "value": state[e], "from": origin[e]} for e in state if origin[e] != INPUT],
@@ -174,6 +201,9 @@ def print_run(outcome):
             continue
         mark = f"  → {node['answer']}" if "answer" in node else ""
         print(f"[{node['kind']}] {node['id']}  {node['name']}{mark}")
+        for item in outcome["schedules"]:
+            if item["activity"] == node["id"]:
+                print(f"     {item['schedule']} → 일정표 (평가하지 않음)")
         step = by_activity.get(node["id"])
         if not step:
             continue
@@ -198,6 +228,8 @@ def print_run(outcome):
         print(f"의료진이 정할 분기: {item['gateway']}  {item['question']}{why}")
         for option in item["options"]:
             print(f"     {option['answer']} → {option['to']}  {option['to_name']}")
+    for item in outcome["unconfirmed"]:
+        print(f"미확정인 순서를 지남: {item['from']} → {item['to']} (도착지가 원본만으로 정해지지 않음. 임상 확인 필요)")
     for item in outcome["ended"]:
         print(f"과정의 끝: {item}")
     for item in outcome["derived"]:

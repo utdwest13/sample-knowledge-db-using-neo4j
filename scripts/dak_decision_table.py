@@ -646,6 +646,8 @@ def convert(table_id):
         used[found["id"]] = found
         return found
 
+    bases = {}  # 차례가 붙은 항목의 원래 항목. 이 표만 넣어도 IS_A를 이을 수 있게 표와 함께 둔다
+
     def on_occasion(base, column):
         """칸 제목이 몇 번째 검사인지 말하면 그 차례의 항목을 돌려준다. 사전에 없는 항목이라 not_in_dictionary로 표시하고,
         선택지는 원래 항목의 것을 함께 쓰며, 원래 항목을 IS_A로 가리킨다(base_id)."""
@@ -653,6 +655,7 @@ def convert(table_id):
         if not m:
             return base
         used.pop(base["id"], None)
+        bases[base["id"]] = base
         item = {**{k: base[k] for k in ("definition", "sheet", "data_type", "multiple", "options")},
                 "id": f"{base['id']}.{m[1]}", "label": f"{base['label']} ({m[1]} test)", "calculation": None,
                 "required": None, "not_in_dictionary": True, "base_id": base["id"]}
@@ -733,7 +736,7 @@ def convert(table_id):
                     "select": any(has_type(s, SELECT_ACTION) and s["object"]["id"] == st["object"]["id"]
                                   for s in rule["actions"])})
     terms_ko = json.loads(TERMS_KO_JSON.read_text()) if TERMS_KO_JSON.exists() else {}
-    for de in used.values():
+    for de in [*used.values(), *(b for i, b in bases.items() if i not in used)]:
         de.setdefault("derived", False)
         de["default_when_missing"] = defaults.get(key(de["label"]))
         # 이름은 Term으로: 원본 label + 직접 붙인 한국어 이름(초안). display는 원문 label 그대로
@@ -749,6 +752,7 @@ def convert(table_id):
         "id": decision_id, "sheet": table_id, "business_rule": meta.get("Business rule"),
         "trigger": meta.get("Trigger"), "hit_policy": meta.get("Hit policy indicator", "").lower(),
         "source_id": SOURCE_ID, "rules": rules, "data_elements": list(used.values()), "conversion_notes": notes,
+        "base_elements": [b for i, b in bases.items() if i not in used],
     }
     out = DATA_DIR / f"{decision_id}.json"
     out.write_text(json.dumps(table, ensure_ascii=False, indent=2))
@@ -1298,6 +1302,8 @@ def load(table_id, reset):
     from snomed_common import get_driver
 
     table = json.loads((DATA_DIR / f"{table_id}.json").read_text())
+    # 차례가 붙은 항목의 원래 항목도 함께 넣는다. 그 항목을 쓰는 다른 표가 그래프에 없어도 IS_A가 이어진다
+    table["data_elements"] = table.get("base_elements", []) + table["data_elements"]
     for de in table["data_elements"]:
         de.setdefault("not_in_dictionary", None)
     conditions, options = [], []
@@ -1339,7 +1345,7 @@ def load(table_id, reset):
         for de in table["data_elements"]:
             if de.get("base_id") and not session.run("MATCH (:Observable {id:$i})-[:IS_A]->(b:Observable {id:$b}) RETURN b",
                                                      i=de["id"], b=de["base_id"]).single():
-                failures.append(f"{table_id}: {de['id']}의 원래 항목 {de['base_id']}이 그래프에 없음 (그 항목을 쓰는 표를 먼저 넣기)")
+                failures.append(f"{table_id}: {de['id']}의 원래 항목 {de['base_id']}이 그래프에 없음 (convert를 다시 실행)")
         linked = session.run("""
             MATCH (:DecisionTable {id:$id})<-[:PART_OF]-(:Rule)-[:ACTION]->(:RuleAction)-[x:VALUE]->()
             RETURN count(x) AS n""", id=table_id).single()["n"]

@@ -251,51 +251,52 @@ def item_activities():
 
 
 def load():
+    """과정을 지우고 다시 넣는다. 파일(BPMN, 사전, 본문 PDF)을 먼저 다 읽고, 지우기·넣기·검증을 한 트랜잭션에서 한다.
+    읽기나 검증이 실패하면 그래프는 이전 상태로 남는다."""
     from snomed_common import get_driver
 
     doc, nodes, flows = read_workflow()
-    with get_driver() as driver, driver.session() as session:
-        session.run("MATCH (n {example:$tag}) DETACH DELETE n", tag=TAG).consume()
-        session.run("""
+    produces = [{"item": item, "activity": a} for item, acts in item_activities().items() for a in acts]
+    name_of = {n["id"]: n["name"] for n in nodes}
+    notes = [{"id": k, "text": v["text"] or None, "page": v["page"],
+              "title": v["title"] if v["title"] != name_of.get(k) else None} for k, v in read_notes().items()]
+    with get_driver() as driver, driver.session() as session, session.begin_transaction() as tx:
+        tx.run("MATCH (n {example:$tag}) DETACH DELETE n", tag=TAG).consume()
+        tx.run("""
             UNWIND $processes AS p
             CREATE (x:Process {id:p.id, display:p.name, figure:p.figure, source_file:p.file, status:$status, example:$tag})
             WITH x MATCH (s:Source {id:$source}) MERGE (x)-[:DERIVED_FROM]->(s)""",
-                    processes=doc["processes"],
-                    status=doc["status"], tag=TAG, source=doc["source_id"]).consume()
-        session.run("""
+               processes=doc["processes"], status=doc["status"], tag=TAG, source=doc["source_id"]).consume()
+        tx.run("""
             UNWIND $nodes AS n
             CREATE (:Class:Activity {id:n.id, display:n.name, kind:n.kind, ordered:n.ordered, repeats:n.repeats,
                                      note:n.note, unnumbered:n.unnumbered, bpmn_id:n.bpmn_id, status:$status, example:$tag})""",
-                    nodes=nodes, status=doc["status"], tag=TAG).consume()
-        session.run("""
+               nodes=nodes, status=doc["status"], tag=TAG).consume()
+        tx.run("""
             UNWIND $nodes AS n
             MATCH (a:Activity {id:n.id}) MATCH (p {id:n.parent}) WHERE p:Process OR p:Activity
             CREATE (a)-[:PART_OF]->(p)""", nodes=nodes).consume()
-        session.run("""
+        tx.run("""
             UNWIND $flows AS f
             MATCH (a:Activity {id:f.from}), (b:Activity {id:f.to})
             CREATE (a)-[:NEXT {when:f.when, link:f.link, unconfirmed:f.unconfirmed}]->(b)""", flows=flows).consume()
-        triggers = [{"table": r["id"], "activity": activity_of(r["trigger"])[0]} for r in session.run(
+        triggers = [{"table": r["id"], "activity": activity_of(r["trigger"])[0]} for r in tx.run(
             "MATCH (t) WHERE t:DecisionTable OR t:Schedule RETURN t.id AS id, t.trigger AS trigger").data()]
-        session.run("""
+        tx.run("""
             UNWIND $rows AS row
             MATCH (a:Activity {id:row.activity}) MATCH (t {id:row.table}) WHERE t:DecisionTable OR t:Schedule
             CREATE (a)-[:TRIGGER]->(t)""", rows=triggers).consume()
-        session.run("""
+        tx.run("""
             UNWIND $rows AS row
             MATCH (a:Activity {id:row.activity}), (o:Observable {id:row.item})
-            CREATE (a)-[:PRODUCES]->(o)""", rows=[{"item": item, "activity": a} for item, acts in item_activities().items()
-                                                  for a in acts]).consume()
-        name_of = {n["id"]: n["name"] for n in nodes}
-        session.run("""
+            CREATE (a)-[:PRODUCES]->(o)""", rows=produces).consume()
+        tx.run("""
             UNWIND $notes AS n
             MATCH (a {id:n.id}) WHERE a:Activity OR a:Process
-            SET a.annotations = n.text, a.annotations_page = n.page, a.annotations_title = n.title""",
-                    notes=[{"id": k, "text": v["text"] or None, "page": v["page"],
-                            "title": v["title"] if v["title"] != name_of.get(k) else None}
-                           for k, v in read_notes().items()]).consume()
-    print(f"과정 {len(doc['processes'])}개, 활동 노드 {len(nodes)}개, 순서 {len(flows)}개를 넣었습니다.")
-    return check()
+            SET a.annotations = n.text, a.annotations_page = n.page, a.annotations_title = n.title""", notes=notes).consume()
+        print(f"과정 {len(doc['processes'])}개, 활동 노드 {len(nodes)}개, 순서 {len(flows)}개를 넣습니다.")
+        check(tx)  # 실패하면 SystemExit으로 나가고, 커밋하지 않았으므로 되돌려진다
+        tx.commit()
 
 
 def expand(nodes, flows):
@@ -340,10 +341,11 @@ def reachable(edges, start):
     return seen
 
 
-def check():
+def check(tx=None):
+    """그래프의 과정을 파일과 견준다. tx를 주면 그 트랜잭션 안에서 읽는다 (load가 커밋 전에 검증할 때)."""
     from snomed_common import get_driver
 
-    with get_driver() as driver, driver.session() as session:
+    def read(session):
         nodes = {r["n"]["id"]: {**r["n"], "parent": r["parent"]} for r in session.run(
             "MATCH (n:Activity {example:$tag})-[:PART_OF]->(p) RETURN properties(n) AS n, p.id AS parent", tag=TAG).data()}
         flows = session.run("MATCH (a:Activity {example:$tag})-[x:NEXT]->(b:Activity) "
@@ -365,6 +367,13 @@ def check():
                                 "[(a:Activity)-[:TRIGGER]->(t) | a.id] AS activities").data()
         texts = {r["id"]: r["text"] for r in session.run(
             "MATCH (a) WHERE a:Activity OR a:Process RETURN a.id AS id, a.annotations AS text")}
+        return nodes, flows, tables, stray, produces, uses, items, base, schedules, texts
+
+    if tx is not None:
+        nodes, flows, tables, stray, produces, uses, items, base, schedules, texts = read(tx)
+    else:
+        with get_driver() as driver, driver.session() as session:
+            nodes, flows, tables, stray, produces, uses, items, base, schedules, texts = read(session)
     if not nodes:
         raise SystemExit("그래프에 과정이 없습니다. 먼저 load를 실행하세요.")
     doc, expected_nodes, expected_flows = read_workflow()

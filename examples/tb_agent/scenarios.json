@@ -65,6 +65,26 @@
       "TB.E6.DT"
      ]
     }
+   },
+   {
+    "tool": "run_pathway",
+    "note": "답이 나가는 순서 둘에 맞으면(TB.A9.G에서 TB.E1로 가는 순서가 둘) 미리 보기도 풀리지 않은 분기로 본다",
+    "input": {
+     "start": "TB.A6",
+     "case": {},
+     "answers": {
+      "TB.A9.G": "TB.E1"
+     }
+    },
+    "expect": {
+     "stopped": [
+      "TB.A6"
+     ],
+     "ahead": [
+      "TB.B4.DT",
+      "TB.E3.1.DT"
+     ]
+    }
    }
   ],
   "behavior": {

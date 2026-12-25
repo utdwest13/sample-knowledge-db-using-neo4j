@@ -237,7 +237,7 @@ def run_pathway(start, case, answers=None):
         case = {name: value for name, value in case.items() if by_name[key(name)]["id"] not in dropped}
     # 멈춘 분기 뒤의 판단표가 무엇을 필요로 하는지 미리 본다. 분기에 답할 때마다 값을 하나씩 되묻지 않게 하려는 것이다
     state = to_state({**case, **{d["attribute"]: d["value"] for d in outcome["derived"]}})
-    starts = [(option["to"], ((gate["gateway"], option["answer"] or option["to"]),))
+    starts = [(option["to"], ((gate["gateway"], option["answer"], option["to"]),))
               for gate in outcome["stopped_at"] for option in gate["options"]]
     ahead = tables_ahead(starts, state, skip={step["table"] for step in outcome["steps"]}, answers=answers or {})
     outcome["ahead"] = ahead[:MAX_AHEAD]
@@ -286,7 +286,9 @@ def tables_ahead(starts, state, skip=(), answers=None):
     """
     tables, _, flows, table_of = graph()
     nodes, after = flow_graph()
-    when = {(flow["from"], flow["to"]): flow["when"] for flow in flows}
+    outgoing = defaultdict(list)  # 분기에서 나가는 원본 순서. 같은 도착지로 가는 순서가 여럿일 수 있어 after(도착지만 남김)로 고르지 않는다
+    for flow in flows:
+        outgoing[flow["from"]].append(flow)
     seen, found, queue = set(), [], deque(starts)
     while queue:
         node_id, route = queue.popleft()
@@ -298,7 +300,7 @@ def tables_ahead(starts, state, skip=(), answers=None):
             result = evaluate_now(table_id, state)
             decided = [name for name in result["missing"] if key(name) in deciders()]
             entry = {"table": table_id, "activity": node_id, "title": nodes[node_id]["display"],
-                     "after": [{"gateway": gate, "answer": answer} for gate, answer in route],
+                     "after": [{"gateway": gate, "answer": answer, "to": to} for gate, answer, to in route],
                      "status_now": result["status"], "missing": decided or result["missing"]}
             if decided and len(decided) < len(result["missing"]):
                 entry["missing_unsettled"] = [name for name in result["missing"] if name not in decided]
@@ -307,11 +309,11 @@ def tables_ahead(starts, state, skip=(), answers=None):
             queue.extend((following, route) for following in after[node_id])
             continue
         answer = (answers or {}).get(node_id)
-        chosen = [n for n in after[node_id] if answer is not None and answer in (when.get((node_id, n)), n)]
-        if len(chosen) == 1:  # dak_pathway.run과 같다: 답에 맞는 길이 하나일 때만 그 길로 간다
-            queue.append((chosen[0], route))
+        chosen = [f for f in outgoing[node_id] if answer is not None and answer in (f["when"], f["to"])]
+        if len(chosen) == 1:  # dak_pathway.run과 같다: 답에 맞는 순서가 정확히 하나일 때만 그 길로 간다. 둘 이상이면 풀리지 않은 분기다
+            queue.append((chosen[0]["to"], route))
         elif len(route) < MAX_GATEWAYS_AHEAD:
-            queue.extend((n, route + ((node_id, when.get((node_id, n)) or n),)) for n in after[node_id])
+            queue.extend((f["to"], (*route, (node_id, f["when"], f["to"]))) for f in outgoing[node_id])
     return sorted(found, key=lambda entry: len(entry["after"]))  # 분기를 적게 지나는 표부터 (같으면 닿은 순서)
 
 
@@ -675,7 +677,8 @@ TOOLS = [
             "unconfirmed는 도착지가 원본만으로 정해지지 않아 임상 확인이 필요한 순서, schedules는 평가하지 않고 "
             "지나간 일정표다. 이 넷은 있으면 반드시 알린다. 부를 때마다 처음부터 다시 따라가므로, case와 answers에는 "
             "지금까지 받은 값을 모두 넣는다. "
-            "ahead는 멈춘 분기 뒤에 닿을 수 있는 판단표다(가까운 순서, 분기 셋까지). after는 거기까지 가는 분기의 답, status_now와 "
+            "ahead는 멈춘 분기 뒤에 닿을 수 있는 판단표다(가까운 순서, 분기 셋까지). after는 거기까지 가는 분기의 답(answer)과 "
+            "그 답으로 가는 활동(to), status_now와 "
             "missing은 지금 있는 값으로 본 것이다. 아직 닿지 않은 표이므로 그 결과를 전하지 않고, 무엇이 더 필요한지만 미리 알린다. "
             "missing_unsettled와 needs_unsettled는 앞의 값(선별 방법, 레지멘 등)이 정해져야 필요한지 알 수 있는 값이다. "
             "모두 필요한 것처럼 묻지 않고, 앞의 값을 먼저 정한다. "

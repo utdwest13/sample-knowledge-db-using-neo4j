@@ -6,7 +6,9 @@
   - 순서: (:Activity)-[:NEXT]->(:Activity)를 따라간다.
   - 판단: 활동에 (:Activity)-[:TRIGGER]->(:DecisionTable)이 있으면 그 표를 지금까지의 값으로 평가한다.
   - 분기: 의료진이 정한다. 답(answers)이 주어진 분기만 지나가고, 답이 없으면 거기서 멈춰 질문과 선택지를 돌려준다.
-    표가 정한 값으로 분기를 대신 고르지 않는다.
+    표가 정한 값으로 분기를 대신 고르지 않는다. 선택지마다 그 분기 안에서 하나뿐인 선택값(choice)이 있어, 그것을 답으로
+    주면 언제나 길 하나가 정해진다. 답의 글(when)이나 다음 활동 ID도 받지만, 나가는 순서 둘 이상에 맞으면 멈춘다
+    (TB.A9.G는 같은 글의 순서가 여럿이고 같은 활동으로 가는 순서도 둘이다).
   - 병렬 분기는 나가는 길을 모두 간다. 하위 과정은 안으로 들어가며, 묶음은 안의 활동을 모두 거친다.
   - 이미 지난 활동으로 돌아오면(되풀이, 합류) 그 길은 거기서 그친다.
   - 일정표를 쓰는 활동(TB.D14)은 평가하지 않고 지났다는 것만 알린다(schedules). 판단 활동인데 판단표도 일정표도
@@ -20,13 +22,13 @@
   python scripts/dak_pathway.py run --start TB.B1 --case '{...}' --answers '{"TB.B2.G": "Consent given"}' --json
   python scripts/dak_pathway.py run --cases data/tb_dak/pathway_cases.json
       # [{name, start, case, answers?, expect?, expect_stopped?}]
-      # answers는 {"분기 ID": 답(나가는 순서의 when) 또는 다음 활동 ID}
+      # answers는 {"분기 ID": 선택지의 choice}. 답의 글(when)이나 다음 활동 ID도 받는다 (순서 하나에만 맞을 때)
       # expect는 {"표 ID": "적용" | "정보 부족" | "해당 없음"}이며 거쳐 간 표 전체와 견준다. expect_stopped는 멈춘 분기 ID 목록
 """
 
 import argparse
 import json
-from collections import defaultdict, deque
+from collections import Counter, defaultdict, deque
 from pathlib import Path
 
 from dak_decision_table import evaluate, key, table_from_graph
@@ -81,6 +83,32 @@ def to_state(tables, case):
         if value is not None:
             state[by_name[key(name)]] = value
     return state
+
+
+def transitions(outs):
+    """분기에서 나가는 순서마다 그 분기 안에서 하나뿐인 선택값(choice)을 붙인다.
+
+    답의 글(when)이 그 분기에서 하나뿐이면 그 글, 아니면 도착지가 하나뿐이면 도착지 ID, 둘 다 겹치면 "글 -> 도착지"다.
+    """
+    whens, targets = Counter(f["when"] for f in outs), Counter(f["to"] for f in outs)
+
+    def choice(flow):
+        if flow["when"] is not None and whens[flow["when"]] == 1:
+            return flow["when"]
+        return flow["to"] if targets[flow["to"]] == 1 else f"{flow['when']} -> {flow['to']}"
+
+    return [{**flow, "choice": choice(flow)} for flow in outs]
+
+
+def pick(outs, answer):
+    """답에 맞는 순서들. 하나일 때만 분기를 지나간다. 경로 실행과 미리 보기(dak_tools)가 함께 쓴다.
+
+    choice와 같은 순서가 있으면 그것만 본다. 없으면 답의 글(when)이나 도착지가 같은 순서를 모두 돌려준다.
+    """
+    if answer is None:
+        return []
+    marked = transitions(outs)
+    return [f for f in marked if f["choice"] == answer] or [f for f in marked if answer in (f["when"], f["to"])]
 
 
 def same(a, b):
@@ -141,9 +169,10 @@ def run(tables, nodes, flows, table_of, case, start, answers=None):
         kind = node["kind"]
         path.append({"id": node_id, "kind": kind, "name": node["display"]})
         if kind == GATEWAY:
-            options = [{"answer": f["when"], "to": f["to"], "to_name": nodes[f["to"]]["display"]} for f in outs]
+            options = [{"choice": f["choice"], "answer": f["when"], "to": f["to"], "to_name": nodes[f["to"]]["display"]}
+                       for f in transitions(outs)]
             answer = answers.get(node_id)
-            chosen = [f for f in outs if answer is not None and answer in (f["when"], f["to"])]
+            chosen = pick(outs, answer)
             if len(chosen) != 1:  # 답이 없거나, 같은 답으로 나가는 길이 여럿이거나, 선택지에 없는 답
                 stopped.append({"gateway": node_id, "question": node["display"], "answer": answer, "options": options})
                 return []
@@ -227,7 +256,8 @@ def print_run(outcome):
         why = "" if item["answer"] is None else f" (받은 답 {item['answer']!r}로는 길이 하나로 정해지지 않음)"
         print(f"의료진이 정할 분기: {item['gateway']}  {item['question']}{why}")
         for option in item["options"]:
-            print(f"     {option['answer']} → {option['to']}  {option['to_name']}")
+            choice = "" if option["choice"] in (option["answer"], option["to"]) else f"  (답으로 줄 값: {option['choice']!r})"
+            print(f"     {option['answer']} → {option['to']}  {option['to_name']}{choice}")
     for item in outcome["unconfirmed"]:
         print(f"미확정인 순서를 지남: {item['from']} → {item['to']} (도착지가 원본만으로 정해지지 않음. 임상 확인 필요)")
     for item in outcome["ended"]:
@@ -245,7 +275,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("command", choices=["run"])
     parser.add_argument("--case", help="상황 값 JSON (항목 ID 또는 이름: 값)")
-    parser.add_argument("--answers", help='분기의 답 JSON {"분기 ID": 답 또는 다음 활동 ID}')
+    parser.add_argument("--answers", help='분기의 답 JSON {"분기 ID": 선택지의 choice (답의 글이나 다음 활동 ID도 받는다)}')
     parser.add_argument("--start", help="시작할 활동 ID (예: TB.A.start, TB.B1)")
     parser.add_argument("--cases", help="상황 목록 JSON 파일 [{name, start, case, answers?, expect?, expect_stopped?}]")
     parser.add_argument("--json", action="store_true", help="결과를 JSON으로 낸다")

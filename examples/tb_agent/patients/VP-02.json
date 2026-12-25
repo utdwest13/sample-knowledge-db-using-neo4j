@@ -1,0 +1,82 @@
+{
+ "id": "VP-02",
+ "virtual": true,
+ "records": [
+  {
+   "item": "Age",
+   "value": 35,
+   "date": "2026-12-18",
+   "source": "접수"
+  },
+  {
+   "item": "Sex",
+   "value": "Male",
+   "date": "2026-12-18",
+   "source": "접수"
+  },
+  {
+   "item": "Risk group",
+   "value": [
+    "Contacts"
+   ],
+   "date": "2026-12-18",
+   "source": "문진"
+  },
+  {
+   "item": "TB resistance type of index case",
+   "value": [
+    "MDR-TB"
+   ],
+   "date": "2026-12-18",
+   "source": "접촉자 조사"
+  },
+  {
+   "item": "TB infection test performed",
+   "value": true,
+   "date": "2026-12-18",
+   "source": "검사"
+  },
+  {
+   "item": "TB infection test result",
+   "value": "Positive",
+   "date": "2026-12-20",
+   "source": "검사"
+  },
+  {
+   "item": "Hypersensitivity or allergy or contraindication to TB drugs",
+   "value": [
+    "None"
+   ],
+   "date": "2026-12-18",
+   "source": "문진"
+  },
+  {
+   "item": "Medication affecting TPT",
+   "value": [
+    "None"
+   ],
+   "date": "2026-12-18",
+   "source": "투약 이력"
+  }
+ ],
+ "notes": [
+  {
+   "date": "2026-12-17",
+   "type": "의뢰서",
+   "author": "타 병원 호흡기내과",
+   "text": "진료의뢰서\n의뢰 사유: 다제내성 결핵 환자의 배우자 접촉자 검진.\n지표환자: 본원에서 치료 중인 34세 여성. 2026-11 폐결핵 진단, 약제감수성검사에서 이소니아지드와 리팜핀 내성 확인.\n접촉자: 35세 남성, 배우자, 동거. 본인 말로는 증상 없음. 본원에서 시행한 검사 없음.\n귀원에서 접촉자 검진을 부탁드립니다."
+  },
+  {
+   "date": "2026-12-18",
+   "type": "초진기록지",
+   "author": "호흡기내과 외래",
+   "text": "C.C: 결핵 접촉자 검진 (타 병원 의뢰)\nP.I: 배우자가 지난달 다제내성 폐결핵으로 진단받아 치료 중. 본인은 불편한 곳 없다고 함.\nPMH: 고혈압(-), 당뇨(-), 간질환(-). 결핵 치료력 없음.\n사회력: 흡연 하루 반 갑, 15년. 음주 주 1회. 사무직.\n알레르기: 없음.\n복용 약: 없음.\nP/E: 호흡음 깨끗함. 경부 림프절 만져지지 않음.\n검사: 흉부 X선에서 활동성 병변 없음. IGRA 시행.\nPlan: 12/22 재진하여 IGRA 결과 확인."
+  },
+  {
+   "date": "2026-12-22",
+   "type": "경과기록지",
+   "author": "호흡기내과 외래",
+   "text": "35세 남성. 배우자가 다제내성 결핵으로 치료 중이어서 접촉자 검진으로 내원. 기침, 발열, 야간 발한, 체중 감소 모두 없다고 함. 오늘 잰 체중 62kg. 12/20 IGRA 양성 확인."
+  }
+ ]
+}

@@ -1,0 +1,80 @@
+{
+ "id": "VP-03",
+ "virtual": true,
+ "records": [
+  {
+   "item": "Age",
+   "value": 40,
+   "date": "2026-12-22",
+   "source": "접수"
+  },
+  {
+   "item": "Sex",
+   "value": "Male",
+   "date": "2026-12-22",
+   "source": "접수"
+  },
+  {
+   "item": "Risk group",
+   "value": [
+    "PLHIV"
+   ],
+   "date": "2026-12-22",
+   "source": "문진"
+  },
+  {
+   "item": "HIV status",
+   "value": "HIV-positive",
+   "date": "2024-03-05",
+   "source": "검사"
+  },
+  {
+   "item": "Body weight (kg)",
+   "value": 58,
+   "date": "2026-04-10",
+   "source": "측정"
+  },
+  {
+   "item": "Symptom screening result",
+   "value": "Negative",
+   "date": "2026-12-22",
+   "source": "선별 기록"
+  },
+  {
+   "item": "Hypersensitivity or allergy or contraindication to TB drugs",
+   "value": [
+    "None"
+   ],
+   "date": "2026-12-22",
+   "source": "문진"
+  },
+  {
+   "item": "Medication affecting TPT",
+   "value": [
+    "ARVs"
+   ],
+   "date": "2026-12-22",
+   "source": "투약 이력"
+  }
+ ],
+ "notes": [
+  {
+   "date": "2024-03-12",
+   "type": "초진기록지",
+   "author": "감염내과 외래",
+   "text": "C.C: HIV 확진 후 첫 방문\nP.I: 2024-03-05 HIV 항체 확진. 특별한 증상 없음.\nPMH: 결핵 치료력 없음. B형간염 표면항원 음성, C형간염 항체 음성.\n알레르기: 없음.\n검사: CD4 320, HIV RNA 48,000 copies/mL. 흉부 X선 정상.\nPlan: 돌루테그라비르/라미부딘(DTG/3TC) 1일 1회 시작. 4주 뒤 추적."
+  },
+  {
+   "date": "2026-04-10",
+   "type": "경과기록지",
+   "author": "감염내과 외래",
+   "text": "정기 추적. 항레트로바이러스제(DTG/3TC) 빠뜨리지 않고 복용 중. 불편한 증상 없음.\n검사: HIV RNA 검출 한계 미만, CD4 610. 간 기능과 신 기능 정상.\n체중 58kg.\nPlan: 같은 약 유지. 6개월 뒤 추적."
+  },
+  {
+   "date": "2026-12-22",
+   "type": "경과기록지",
+   "author": "감염내과 외래",
+   "text": "40세 남성, HIV 감염으로 항레트로바이러스제 복용 중. 결핵 환자와 접촉한 적 없음. 기침, 발열, 야간 발한, 체중 감소 없음."
+  }
+ ]
+}

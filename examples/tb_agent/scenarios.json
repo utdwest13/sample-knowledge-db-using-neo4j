@@ -85,6 +85,38 @@
       "TB.E3.1.DT"
      ]
     }
+   },
+   {
+    "tool": "run_pathway",
+    "note": "같은 글과 같은 도착지가 겹치는 분기(TB.A9.G)도 선택지의 choice로는 지나간다",
+    "input": {
+     "start": "TB.A9.G",
+     "case": {},
+     "answers": {
+      "TB.A9.G": "Patient-initiated flow -> TB.E1"
+     }
+    },
+    "expect": {
+     "stopped": [
+      "TB.E2.G"
+     ]
+    }
+   },
+   {
+    "tool": "run_pathway",
+    "note": "순서 둘에 맞는 답으로는 멈춘다",
+    "input": {
+     "start": "TB.A9.G",
+     "case": {},
+     "answers": {
+      "TB.A9.G": "TB.E1"
+     }
+    },
+    "expect": {
+     "stopped": [
+      "TB.A9.G"
+     ]
+    }
    }
   ],
   "behavior": {

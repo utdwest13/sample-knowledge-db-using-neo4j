@@ -1,0 +1,106 @@
+{
+ "id": "VP-05",
+ "virtual": true,
+ "records": [
+  {
+   "item": "Age",
+   "value": 52,
+   "date": "2026-12-23",
+   "source": "접수"
+  },
+  {
+   "item": "Sex",
+   "value": "Male",
+   "date": "2026-12-23",
+   "source": "접수"
+  },
+  {
+   "item": "Risk group",
+   "value": [
+    "Contacts"
+   ],
+   "date": "2026-12-23",
+   "source": "문진"
+  },
+  {
+   "item": "TB resistance type of index case",
+   "value": [
+    "DS-TB"
+   ],
+   "date": "2026-12-23",
+   "source": "접촉자 조사"
+  },
+  {
+   "item": "TB infection test performed",
+   "value": true,
+   "date": "2026-12-19",
+   "source": "검사"
+  },
+  {
+   "item": "TB infection test result",
+   "value": "Positive",
+   "date": "2026-12-21",
+   "source": "검사"
+  },
+  {
+   "item": "Symptom screening result",
+   "value": "Negative",
+   "date": "2026-12-23",
+   "source": "선별 기록"
+  },
+  {
+   "item": "Hypersensitivity or allergy or contraindication to TB drugs",
+   "value": [
+    "None"
+   ],
+   "date": "2026-12-23",
+   "source": "문진"
+  },
+  {
+   "item": "Medication affecting TPT",
+   "value": [
+    "None"
+   ],
+   "date": "2026-12-23",
+   "source": "투약 이력"
+  },
+  {
+   "item": "Eligible for TPT",
+   "value": false,
+   "date": "2025-06-02",
+   "source": "진료 기록"
+  },
+  {
+   "item": "Body weight (kg)",
+   "value": 70,
+   "date": "2026-12-23",
+   "source": "측정"
+  }
+ ],
+ "notes": [
+  {
+   "date": "2025-05-26",
+   "type": "초진기록지",
+   "author": "호흡기내과 외래",
+   "text": "C.C: 직장 건강검진에서 IGRA 양성으로 내원\nP.I: 증상 없음. 결핵 환자와 접촉한 적은 모른다고 함.\nPMH: 결핵 치료력 없음. 지방간 들은 적 있음.\n사회력: 음주 주 4회, 한 번에 소주 1병. 비흡연.\n복용 약: 없음.\n검사: 흉부 X선 정상. AST 132, ALT 158.\nPlan: 금주 권고. 1주 뒤 간 기능 재검하고 잠복결핵감염 치료 여부 결정."
+  },
+  {
+   "date": "2025-06-02",
+   "type": "경과기록지",
+   "author": "호흡기내과 외래",
+   "text": "간 기능 수치 상승으로 잠복결핵감염 치료 보류."
+  },
+  {
+   "date": "2026-12-22",
+   "type": "의뢰서",
+   "author": "관할 보건소 결핵관리실",
+   "text": "진료의뢰서\n의뢰 사유: 결핵 환자 가족접촉자 검진.\n지표환자: 동거 가족. 2026-12-15 폐결핵 진단, 약제 감수성 결핵.\n접촉자: 52세 남성. 12/19 보건소에서 IGRA 시행, 12/21 양성.\n접촉자 검진과 잠복결핵감염 치료 여부 판단을 의뢰드립니다."
+  },
+  {
+   "date": "2026-12-23",
+   "type": "경과기록지",
+   "author": "호흡기내과 외래",
+   "text": "52세 남성. 동거 가족이 폐결핵(약제 감수성) 진단받아 내원. 증상 없음. 12/21 IGRA 양성."
+  }
+ ]
+}

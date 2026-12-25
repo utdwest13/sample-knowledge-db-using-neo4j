@@ -65,6 +65,8 @@ ALLOWED_PROCEDURES = {"db.labels", "db.relationshiptypes", "db.propertykeys", "d
 # 함수로도 파일, 네트워크, 설정을 건드릴 수 있는 이름. 그래프를 읽는 데는 필요 없다
 BLOCKED_NAMES = re.compile(r"\b(apoc|dbms|genai)\s*\.", flags=re.I)
 PROCEDURE_CALL = re.compile(r"\bCALL\s+([A-Za-z_][\w.]*)", flags=re.I)  # CALL { ... }, CALL (x) { ... }는 걸리지 않는다
+# 주석(// 줄 끝까지, /* */)과 글('...', "..."). 앞에서부터 먼저 시작한 것이 이긴다
+CYPHER_TOKEN = re.compile(r"""//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*\"""", flags=re.S)
 LOAD_CSV = re.compile(r"\bLOAD\s+CSV\b", flags=re.I)
 # 조회가 시작할 수 있는 낱말. SHOW USERS처럼 읽기 전용이지만 그래프가 아닌 것을 보는 명령과 USE를 막는다
 FIRST_WORDS = {"MATCH", "OPTIONAL", "WITH", "UNWIND", "RETURN", "CALL"}
@@ -218,21 +220,31 @@ def evaluate_table(table, case):
 def run_pathway(start, case, answers=None):
     if not isinstance(case, dict) or not isinstance(answers or {}, dict):
         return {"error": "case와 answers는 객체입니다."}
-    outcome = dak_pathway.run(*graph(), case, start, answers or {})
+    # 규칙이 내놓은 후보에 없는 값을 골랐으면, 그 값을 빼고 다시 따라간다. 그대로 두면 뒤의 표(용량 등)가 그 값으로
+    # 규칙을 확정해 버린다. 뺀 값은 off_candidates로 알리고, 뒤의 표는 그 값이 없어 정보 부족으로 나온다
+    by_name, off = item_by_name(), []
+    for _ in range(len(case) + 1):
+        outcome = dak_pathway.run(*graph(), case, start, answers or {})
+        found = [
+            {"table": step["table"], "rule": rule["id"], "attribute": choice["attribute"], "chosen": choice["chosen"],
+             "candidates": choice["candidates"], "used": False}
+            for step in outcome["steps"] for rule in step.get("rules", []) for choice in rule.get("choices", [])
+            if choice.get("chosen") and choice.get("chosen_in_candidates") is False]
+        if not found:
+            break
+        off += found
+        dropped = {by_name[key(o["attribute"])]["id"] for o in found}
+        case = {name: value for name, value in case.items() if by_name[key(name)]["id"] not in dropped}
     # 멈춘 분기 뒤의 판단표가 무엇을 필요로 하는지 미리 본다. 분기에 답할 때마다 값을 하나씩 되묻지 않게 하려는 것이다
     state = to_state({**case, **{d["attribute"]: d["value"] for d in outcome["derived"]}})
     starts = [(option["to"], ((gate["gateway"], option["answer"] or option["to"]),))
               for gate in outcome["stopped_at"] for option in gate["options"]]
-    ahead = tables_ahead(starts, state, skip={step["table"] for step in outcome["steps"]})
+    ahead = tables_ahead(starts, state, skip={step["table"] for step in outcome["steps"]}, answers=answers or {})
     outcome["ahead"] = ahead[:MAX_AHEAD]
     if len(ahead) > MAX_AHEAD:
         outcome["ahead_note"] = f"뒤에 닿을 수 있는 판단표 {len(ahead)}개 중 가까운 {MAX_AHEAD}개만 담았습니다."
     outcome["to_ask"] = to_ask(outcome["steps"], outcome["ahead"], state)
-    # 규칙이 내놓은 후보에 없는 값을 고른 것. 뒤의 표가 그 값을 모를 수 있으므로 눈에 띄게 따로 올린다
-    outcome["off_candidates"] = [
-        {"table": step["table"], "rule": rule["id"], "attribute": choice["attribute"], "chosen": choice["chosen"], "candidates": choice["candidates"]}
-        for step in outcome["steps"] for rule in step.get("rules", []) for choice in rule.get("choices", [])
-        if choice.get("chosen") and choice.get("chosen_in_candidates") is False]
+    outcome["off_candidates"] = off
     outcome["steps"] = [slim_result(step) for step in outcome["steps"]]
     return outcome
 
@@ -263,11 +275,12 @@ def evaluate_now(table_id, state):
     return evaluate(table, {de["id"]: state[de["id"]] for de in table["data_elements"] if de["id"] in state})
 
 
-def tables_ahead(starts, state, skip=()):
+def tables_ahead(starts, state, skip=(), answers=None):
     """starts에서 과정을 따라 닿을 수 있는 판단표를 가까운 순서로 찾고, 지금 있는 값으로 무엇이 부족한지 본다.
 
     starts는 (활동 ID, 거기까지의 분기 답) 목록이다. 분기는 모든 길을 가 보며(MAX_GATEWAYS_AHEAD개까지), 판단표마다 처음 닿은 길의
     분기 답을 after에 적는다. 아직 닿지 않은 표이므로 규칙은 돌려주지 않는다.
+    답을 이미 받은 분기(answers)는 경로 실행과 같은 규칙으로 그 길만 간다. 물을 것이 아니므로 after에 적지 않고 수에도 넣지 않는다.
     없는 값 중에 앞의 판단표가 정하거나 후보를 내놓는 값이 있으면 missing에는 그것만 담는다. 그 값이 정해져야 나머지 중 무엇이
     실제로 필요한지 추려지기 때문이다 (선별 방법을 고르기 전에는 모든 선별 검사의 결과가 필요해 보인다). 나머지는 missing_unsettled에 둔다.
     """
@@ -290,11 +303,15 @@ def tables_ahead(starts, state, skip=()):
             if decided and len(decided) < len(result["missing"]):
                 entry["missing_unsettled"] = [name for name in result["missing"] if name not in decided]
             found.append(entry)
-        gateway = nodes[node_id]["kind"] == GATEWAY
-        if gateway and len(route) >= MAX_GATEWAYS_AHEAD:
+        if nodes[node_id]["kind"] != GATEWAY:
+            queue.extend((following, route) for following in after[node_id])
             continue
-        for following in after[node_id]:
-            queue.append((following, route + ((node_id, when.get((node_id, following)) or following),) if gateway else route))
+        answer = (answers or {}).get(node_id)
+        chosen = [n for n in after[node_id] if answer is not None and answer in (when.get((node_id, n)), n)]
+        if len(chosen) == 1:  # dak_pathway.run과 같다: 답에 맞는 길이 하나일 때만 그 길로 간다
+            queue.append((chosen[0], route))
+        elif len(route) < MAX_GATEWAYS_AHEAD:
+            queue.extend((n, route + ((node_id, when.get((node_id, n)) or n),)) for n in after[node_id])
     return sorted(found, key=lambda entry: len(entry["after"]))  # 분기를 적게 지나는 표부터 (같으면 닿은 순서)
 
 
@@ -346,8 +363,9 @@ def refuse(cypher):
     """실행 전에 거절할 이유를 돌려준다. 없으면 None. 쓰기는 여기서 가리지 않고 읽기 전용 트랜잭션이 막는다."""
     if not isinstance(cypher, str) or not cypher.strip():
         return "cypher에 조회할 Cypher를 넣으세요."
-    bare = re.sub(r"'(?:\\.|[^'\\])*'|\"(?:\\.|[^\"\\])*\"", "''", cypher)  # 글 안의 낱말로 거절하지 않는다
-    bare = re.sub(r"//[^\n]*|/\*.*?\*/", " ", bare, flags=re.S)
+    # 글과 주석 안의 낱말로 거절하지 않으려고 둘을 지운다. 앞에서부터 한 번에 읽어야 한다: 따로 지우면 주석 안의 따옴표 둘이
+    # 그 사이의 실행되는 절을 글처럼 가린다 (/* ' */ LOAD CSV ... /* ' */). 닫히지 않은 글과 주석은 지우지 않고 그대로 검사한다
+    bare = CYPHER_TOKEN.sub(lambda m: " " if m[0].startswith("/") else "''", cypher)
     if "`" in bare:  # `apoc`.`load`.`json`처럼 이름을 감싸면 아래 검사를 피할 수 있다
         return "백틱(`)으로 감싼 이름은 받지 않습니다. 이 그래프의 라벨과 속성 이름에는 백틱이 필요 없습니다."
     first = re.match(r"\s*([A-Za-z]+)", bare)
@@ -652,7 +670,8 @@ TOOLS = [
             "stopped_at은 의료진이 정해야 하는 분기다. 질문(question)과 선택지(options)를 의료진에게 묻고, 받은 답을 "
             "answers에 넣어 다시 부른다. 분기의 답을 스스로 정하지 않는다. needs.missing은 더 물어볼 항목, "
             "needs.selections는 후보 중에서 의료진이 골라 case에 넣어야 하는 값이다. conflicts는 입력한 값과 표가 정한 값이 "
-            "어긋난 곳, off_candidates는 규칙이 내놓은 후보에 없는 값을 고른 곳(뒤의 표가 그 값을 모를 수 있다), "
+            "어긋난 곳, off_candidates는 규칙이 내놓은 후보에 없는 값을 고른 곳이다. 그 값은 평가에 쓰지 않았으므로(used: false) "
+            "그 값에 기대는 뒤의 표는 정보 부족으로 나온다. 후보 중에서 다시 고르게 한다. "
             "unconfirmed는 도착지가 원본만으로 정해지지 않아 임상 확인이 필요한 순서, schedules는 평가하지 않고 "
             "지나간 일정표다. 이 넷은 있으면 반드시 알린다. 부를 때마다 처음부터 다시 따라가므로, case와 answers에는 "
             "지금까지 받은 값을 모두 넣는다. "

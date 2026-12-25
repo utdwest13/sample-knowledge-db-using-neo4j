@@ -92,7 +92,7 @@ SYSTEM = """당신은 결핵 진료를 돕는 임상 의사결정 지원 Agent�
 - 확정된 규칙(rules)만 지침의 내용으로 전합니다. 규칙 ID를 붙이고, action_text와 guidance는 원문(영어)을 그대로 인용한 뒤 한국어로 짧게 풀이합니다. 풀이가 원문과 달라지지 않게 합니다.
 - 용량과 수치는 원문에 있는 그대로만 전합니다. 계산하거나 환산하거나 보태지 않습니다.
 - 후보 규칙(candidate_rules)은 아직 적용되지 않은 것입니다. 그 내용을 권고처럼 전하지 않고, 무엇을 기다리는지만 알립니다.
-- conflicts(기록의 값과 판단표가 정한 값이 어긋남), off_candidates(규칙이 내놓은 후보에 없는 값을 고름), unconfirmed(도착지가 미확정인 순서), schedules(평가하지 않고 지나간 일정표)는 있으면 반드시 알립니다. 어긋난 값은 어느 쪽이 맞는지, 후보에 없는 값은 후보 중 무엇으로 할지 의료진에게 묻습니다.
+- conflicts(기록의 값과 판단표가 정한 값이 어긋남), off_candidates(규칙이 내놓은 후보에 없는 값을 고름. 그 값은 평가에 쓰이지 않았습니다), unconfirmed(도착지가 미확정인 순서), schedules(평가하지 않고 지나간 일정표)는 있으면 반드시 알립니다. 어긋난 값은 어느 쪽이 맞는지, 후보에 없는 값은 후보 중 무엇으로 할지 의료진에게 묻습니다.
 - 경로가 아직 닿지 않은 단계의 결과(예: 레지멘이 정해지기 전의 용량)는 그 표만 따로 평가해 미리 전하지 않습니다. 앞 단계의 표가 그 결과의 전제를 정하기 때문입니다. 의료진이 미리 물으면, 거기까지 가는 데 남은 분기와 값을 알리고 그것부터 받습니다.
 - 닿은 판단표에 맞는 규칙이 없었거나(해당 없음) 정보가 부족했으면 그 사실과 그 때문에 정해지지 않은 값을 알립니다.
 - 막힌 곳은 to_ask로 알립니다. 지금 판정을 막는 값(blocks_now)을 먼저, 이어서 곧 필요해질 값(blocks_later)을 "미리 알려 주시면 되묻지 않습니다"라고 구분해 묻습니다. 값이 어디서 오는지에 따라 다르게 말합니다. 입력이면 그 값을 묻습니다. 판단표가 정하는 값이면 그 값을 직접 묻지 않고, 어느 단계(from의 표와 활동)에서 정해지며 그 단계에 무엇이 필요한지를 알립니다. 후보 중 선택이면 후보가 나온 뒤에 고르게 합니다.
@@ -406,11 +406,26 @@ class Agent:
     def __init__(self, patient_id=None, client=None, model=None, today=None, provider=None):
         self.llm = provider_class(provider)(client=client, model=model)
         self.model, self.effort = self.llm.model, self.llm.effort
-        self.messages = self.llm.begin(patient_id, today)  # 보내는 대화. 뒤에 덧붙이기만 한다 (앞을 고치면 생각 블록이 무효가 된다)
+        # 보내는 대화. 뒤에 덧붙이기만 하고, 끝나지 않은 말만 통째로 뗀다 (앞을 고치면 생각 블록이 무효가 된다)
+        self.messages = self.llm.begin(patient_id, today)
         self.log = []  # 사람이 읽을 기록: 의료진의 말, 도구 호출, Agent의 답
         self.usage = dict.fromkeys(USAGE, 0)
 
     def send(self, text):
+        """의료진의 말 한 번을 처리한다. 끝까지 가지 못하면 보내는 대화를 이 말 이전으로 되돌린다.
+
+        중간에 그치면(길이 제한, 거절, API 오류, 호출 상한) 결과가 없는 도구 호출이 대화에 남고, 그 대화를 다시 보내면
+        제공자가 거절한다. chat은 같은 Agent로 계속 입력을 받으므로 되돌려야 한다. 그친 일은 log에 남는다.
+        """
+        mark = len(self.messages)
+        try:
+            return self._send(text)
+        except BaseException:
+            del self.messages[mark:]
+            self.log.append({"role": "system", "text": "이 말의 처리가 끝나지 않아 보내는 대화에서 뺐습니다. 다시 말해야 합니다.", "rolled_back": True})
+            raise
+
+    def _send(self, text):
         self.messages.append(self.llm.doctor(text))
         self.log.append({"role": "doctor", "text": text})
         for _ in range(MAX_STEPS):
@@ -452,6 +467,8 @@ def as_markdown(scenario, agent, error=None):
         elif entry["role"] == "tool":
             lines += [f"> 도구 `{entry['name']}` 입력 `{json.dumps(entry['input'], ensure_ascii=False)}`", ">",
                       f"> 결과 `{brief(entry['result'])}`", ""]
+        elif entry["role"] == "system":
+            lines += [f"> {entry['text']}", ""]
         else:
             mark = " (도구를 부르기 전)" if entry.get("interim") else f" (중단: {entry['stopped']})" if entry.get("stopped") else ""
             lines += [f"## Agent{mark}", "", entry["text"] or "(말 없음)", ""]
@@ -516,7 +533,7 @@ def chat(patient_id, provider=None, model=None):
         try:
             answer = agent.send(text)
         except RuntimeError as problem:
-            print(f"\n[중단] {problem}")
+            print(f"\n[중단] {problem}\n방금 하신 말은 대화에서 빠졌습니다. 다시 말씀해 주세요.")
             continue
         for entry in agent.log[shown:]:
             if entry["role"] == "tool":

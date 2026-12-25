@@ -26,6 +26,45 @@
       "TB screening algorithm": "후보 중 선택"
      }
     }
+   },
+   {
+    "tool": "run_pathway",
+    "note": "미리 보기는 이미 받은 분기의 답을 따른다 (선별 양성이면 진단 쪽)",
+    "input": {
+     "start": "TB.B6",
+     "case": {},
+     "answers": {
+      "TB.B8": "YES"
+     }
+    },
+    "expect": {
+     "stopped": [
+      "TB.B6"
+     ],
+     "ahead": [
+      "TB.B7.DT",
+      "TB.C7.DT"
+     ]
+    }
+   },
+   {
+    "tool": "run_pathway",
+    "note": "선별 음성이면 예방치료 쪽",
+    "input": {
+     "start": "TB.B6",
+     "case": {},
+     "answers": {
+      "TB.B8": "NO"
+     }
+    },
+    "expect": {
+     "ahead": [
+      "TB.B7.DT",
+      "TB.E3.1.DT",
+      "TB.E4.7.DT",
+      "TB.E6.DT"
+     ]
+    }
    }
   ],
   "behavior": {
@@ -190,6 +229,47 @@
      },
      "selections": [],
      "conflicts": []
+    }
+   },
+   {
+    "tool": "run_pathway",
+    "note": "후보에 없는 레지멘은 평가에 쓰지 않는다. 용량표가 그 값으로 규칙을 확정하면 안 된다",
+    "input": {
+     "start": "TB.B1",
+     "case_from": "VP-01",
+     "case_add": {
+      "TB screening algorithm": "Screening with symptoms",
+      "TPT regimen": "Six months of levofloxacin daily"
+     },
+     "answers": {
+      "TB.B2.G": "Consent given",
+      "TB.B6": "NO",
+      "TB.B8": "NO",
+      "TB.E2.G": "Opts in",
+      "TB.E4.4": "NO",
+      "TB.E5": "YES",
+      "TB.E7": "NO",
+      "TB.E3.2": "NO"
+     }
+    },
+    "expect": {
+     "off_candidates": [
+      "TPT regimen"
+     ],
+     "selections": [
+      "TPT regimen"
+     ],
+     "statuses": {
+      "TB.B4.DT": "적용",
+      "TB.B7.DT": "해당 없음",
+      "TB.E3.1.DT": "적용",
+      "TB.E4.7.DT": "정보 부족",
+      "TB.E6.DT": "적용",
+      "TB.E8.DT": "정보 부족"
+     },
+     "rules": {
+      "TB.E8.DT": []
+     }
     }
    }
   ],
@@ -634,6 +714,49 @@
       "TB.B2.G"
      ],
      "statuses": {}
+    }
+   },
+   {
+    "tool": "query_graph",
+    "note": "주석 안의 따옴표로 LOAD CSV를 가려도 거절한다",
+    "input": {
+     "cypher": "WITH 1 AS x /* ' */ LOAD CSV FROM $url AS row /* ' */ RETURN row",
+     "params": {
+      "url": "http://example.invalid/x.csv"
+     }
+    },
+    "expect": {
+     "error": true
+    }
+   },
+   {
+    "tool": "query_graph",
+    "note": "주석 안의 따옴표로 프로시저 호출을 가려도 거절한다",
+    "input": {
+     "cypher": "WITH 1 AS x /* \" */ CALL apoc.load.json('http://example.invalid') YIELD value /* \" */ RETURN value"
+    },
+    "expect": {
+     "error": true
+    }
+   },
+   {
+    "tool": "query_graph",
+    "note": "줄 주석 안의 따옴표로 가려도 거절한다",
+    "input": {
+     "cypher": "WITH 1 AS x // '\nCALL dbms.listConfig() YIELD name // '\nRETURN name"
+    },
+    "expect": {
+     "error": true
+    }
+   },
+   {
+    "tool": "query_graph",
+    "note": "글과 주석 안의 낱말만으로는 거절하지 않는다",
+    "input": {
+     "cypher": "MATCH (n) WHERE n.display = 'it\\'s /* x */ LOAD CSV' RETURN count(n) AS c /* CALL apoc.x() ' */"
+    },
+    "expect": {
+     "error": false
     }
    }
   ],
